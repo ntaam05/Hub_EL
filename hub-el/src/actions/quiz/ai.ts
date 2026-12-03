@@ -4,6 +4,7 @@ import { generateQuizService } from "@/lib/quiz/gemini";
 import { getVideoContext } from "@/lib/video/youtube"; 
 import { prisma } from "@/lib/prisma";
 import { revalidatePath } from "next/cache";
+import { attachQuestionBankSafely, prepareAdaptiveQuizContext, toPromptOptions } from "@/services/adaptive/question-bank.service";
 
 const videoContextCache = new Map<string, { context: string; expiresAt: number }>();
 
@@ -126,8 +127,14 @@ export async function generateQuizFromVideoAction(
     const generateCount = adaptive ? 1 : count;
     const difficultyText = adaptive ? getDifficultyDescription(initialDifficulty) : "vừa";
 
+    const adaptiveCtx = await prepareAdaptiveQuizContext(videoId);
+
     console.log(`🧠 [2] Đang nhờ Gemini tạo ${generateCount} câu hỏi trắc nghiệm (${difficultyText})...`);
-    const quizResult = await generateQuizService(videoContext, generateCount, difficultyText);
+    const generated = await generateQuizService(videoContext, generateCount, difficultyText, [], toPromptOptions(adaptiveCtx));
+    const quizResult = await attachQuestionBankSafely(generated, adaptiveCtx, {
+      sourceRefId: videoId,
+      difficulty: adaptive ? initialDifficulty : 3,
+    });
     
     console.log("✅ [3] AI đã tạo bài tập thành công!");
     console.log("========================================\n");
@@ -165,14 +172,19 @@ export async function generateNextAdaptiveQuestionAction(
     const difficultyText = getDifficultyDescription(clampedLevel);
     console.log(`🧠 [Adaptive] Tạo câu hỏi tiếp theo cho ${videoId} - ${difficultyText}`);
 
+    const adaptiveCtx = await prepareAdaptiveQuizContext(videoId);
     const quizResult = await generateQuizService(
       videoContext,
       1,
       difficultyText,
-      previousQuestions
+      previousQuestions,
+      toPromptOptions(adaptiveCtx)
     );
 
-    const question = Array.isArray(quizResult) ? quizResult[0] : quizResult;
+    const firstQuestion = Array.isArray(quizResult) ? quizResult[0] : quizResult;
+    const question = firstQuestion
+      ? await attachQuestionBankSafely(firstQuestion, adaptiveCtx, { sourceRefId: videoId, difficulty: clampedLevel })
+      : firstQuestion;
     if (!question) {
       return { success: false, error: "AI không trả về câu hỏi hợp lệ." };
     }
