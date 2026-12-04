@@ -32,3 +32,21 @@ export function parsePositiveInt(value: string | null | undefined): number | nul
   const n = Number(value);
   return Number.isSafeInteger(n) && n > 0 ? n : null;
 }
+
+export const PRACTICE_ERROR_STATUS: Record<string, number> = {
+  NO_TOPICS: 422,
+  NO_QUESTIONS: 422,
+  INVALID_TOKEN: 400,
+  TOKEN_EXPIRED: 410,
+  IN_PROGRESS: 409,
+  CONFIG_ERROR: 500,
+};
+
+export async function readJsonBody(req: Request): Promise<Record<string, unknown> | null> {
+  try {
+    const body: unknown = await req.json();
+    return body && typeof body === "object" && !Array.isArray(body) ? (body as Record<string, unknown>) : null;
+  } catch {
+    return null;
+  }
+}

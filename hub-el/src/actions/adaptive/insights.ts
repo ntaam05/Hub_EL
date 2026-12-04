@@ -10,12 +10,15 @@ import {
   TOPIC_SORTS,
   type TopicSort,
 } from "@/services/adaptive/adaptive-query.service";
+import { getExternalVideos, getRecommendations, type RecommendedVideo, type TopicRecommendation } from "@/services/adaptive/recommendation.service";
+import { getInsight, type InsightResponse } from "@/services/adaptive/insight.service";
+import { createPractice, PracticeError, submitPractice, type PracticeErrorCode, type PracticeResult, type PracticeSet } from "@/services/adaptive/practice.service";
 
 export type InsightsOverview = Awaited<ReturnType<typeof getAdaptiveOverview>>;
 export type InsightsTopicPage = Awaited<ReturnType<typeof listUserTopics>>;
 export type InsightsTopicHistory = NonNullable<Awaited<ReturnType<typeof getTopicHistory>>>;
 
-export type InsightsErrorCode = "FEATURE_DISABLED" | "UNAUTHORIZED" | "INVALID_INPUT" | "NOT_FOUND" | "INTERNAL_ERROR";
+export type InsightsErrorCode = "FEATURE_DISABLED" | "UNAUTHORIZED" | "INVALID_INPUT" | "NOT_FOUND" | "INTERNAL_ERROR" | "SEARCH_FAILED" | PracticeErrorCode;
 export type InsightsResult<T> = { success: true; data: T } | { success: false; error: { code: InsightsErrorCode; message: string } };
 
 const fail = <T>(code: InsightsErrorCode, message: string): InsightsResult<T> => ({ success: false, error: { code, message } });
@@ -28,6 +31,7 @@ async function withUser<T>(run: (userId: string) => Promise<InsightsResult<T>>):
     if (!userId) return fail("UNAUTHORIZED", "Vui lòng đăng nhập để xem phân tích học tập.");
     return await run(userId);
   } catch (error) {
+    if (error instanceof PracticeError) return fail(error.code, error.message);
     console.error("[adaptive] insights action:", error);
     return fail("INTERNAL_ERROR", "Không tải được dữ liệu phân tích. Vui lòng thử lại.");
   }
@@ -69,4 +73,35 @@ export async function getTopicHistoryAction(topicId: number): Promise<InsightsRe
     if (!data) return fail("NOT_FOUND", "Không tìm thấy chủ đề.");
     return { success: true, data };
   });
+}
+
+export async function getRecommendationsAction(): Promise<InsightsResult<TopicRecommendation[]>> {
+  return withUser(async (userId) => ({ success: true, data: await getRecommendations(userId) }));
+}
+
+export async function getExternalVideosAction(topicId: number, exclude: string[] = []): Promise<InsightsResult<RecommendedVideo[]>> {
+  return withUser(async (userId) => {
+    if (!Number.isInteger(topicId) || topicId <= 0) return fail("INVALID_INPUT", "Chủ đề không hợp lệ.");
+    const safeExclude = Array.isArray(exclude) ? exclude.filter((s) => typeof s === "string").slice(0, 50) : [];
+    try {
+      const items = await getExternalVideos(userId, topicId, safeExclude);
+      if (items === null) return fail("NOT_FOUND", "Bạn chưa học chủ đề này.");
+      return { success: true, data: items };
+    } catch (error) {
+      console.error("[adaptive] external videos:", error);
+      return fail("SEARCH_FAILED", "Không tìm được video trên YouTube lúc này.");
+    }
+  });
+}
+
+export async function createPracticeAction(input: { topicIds?: number[]; size?: number } = {}): Promise<InsightsResult<PracticeSet>> {
+  return withUser(async (userId) => ({ success: true, data: await createPractice(userId, input) }));
+}
+
+export async function submitPracticeAction(practiceToken: string, answers: { questionId: number; selectedIndex: number | null }[]): Promise<InsightsResult<PracticeResult>> {
+  return withUser(async (userId) => ({ success: true, data: await submitPractice(userId, practiceToken, answers) }));
+}
+
+export async function getAiInsightAction(): Promise<InsightsResult<InsightResponse>> {
+  return withUser(async (userId) => ({ success: true, data: await getInsight(userId) }));
 }
