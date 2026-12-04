@@ -48,7 +48,7 @@ export async function POST(req: Request) {
     if (errorResponse) return errorResponse;
 
     const body = await req.json();
-    const { videoId, videoTitle, channelName, score, correctCount, totalQuizzes, questionsData } = body;
+    const { videoId, videoTitle, channelName, score, correctCount, totalQuizzes, questionsData, answers } = body;
 
     if (!videoId || typeof videoId !== "string") {
       return NextResponse.json(
@@ -76,6 +76,7 @@ export async function POST(req: Request) {
       correctCount: numericCorrect,
       totalQuizzes: numericTotal,
       questionsData,
+      answers,
     });
 
     if (!result.success) {

@@ -5,6 +5,7 @@ import { ArrowLeft, Loader2, CheckCircle, XCircle, RotateCcw } from 'lucide-reac
 import { useRouter } from 'next/navigation';
 import { useSession } from 'next-auth/react';
 import { saveQuizAttemptAction } from '@/actions/quiz/attempt';
+import { buildQuizAnswers } from '@/lib/adaptive/quiz-answers';
 import { updateTaskProgressAction } from '@/actions/quests/progress';
 
 export default function HistoryQuizzRoomPage() {
@@ -67,7 +68,8 @@ export default function HistoryQuizzRoomPage() {
         score, 
         correctCount: score, 
         totalQuizzes: quizzes.length, 
-        questionsData: quizzes
+        questionsData: quizzes,
+        answers: buildQuizAnswers(quizzes, userAnswers)
       });
       if (res.success) {
         updateTaskProgressAction(session.user.id as string, "QUIZ_ATTEMPT", quizzes.length);
