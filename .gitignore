@@ -70,3 +70,7 @@ Thumbs.db
 *.bak
 *.tmp
 
+# Local chat storage & Python virtual environments
+**/.hubel-storage/
+**/.venv/
+

@@ -1,107 +1,171 @@
 # Hub-EL — Nền Tảng Học Tập Trực Tuyến Tương Tác & Gamification
 
-Dự án monorepo chứa toàn bộ mã nguồn của hệ sinh thái **Hub-EL**, bao gồm ứng dụng Web/Backend (Next.js 15) và ứng dụng di động Native (Flutter 3).
+Dự án monorepo chứa toàn bộ mã nguồn hệ sinh thái **Hub-EL**, bao gồm ứng dụng Web/Backend (**Next.js 16**, Prisma, Socket.IO), **Pronunciada Python Sidecar** (chấm phát âm tiếng Anh cục bộ) và ứng dụng di động Native (**Flutter Android**, Clean Architecture + BLoC/Cubit).
 
 ---
 
 ## 📁 Cấu Trúc Dự Án
 
 ```tree
-hub_elearning/
-├── hub-el/                 # Ứng dụng Web & REST API Backend (Next.js 15, Prisma, Socket.IO)
-│   ├── src/                # Mã nguồn Next.js (App Router, Services, Components)
-│   ├── prisma/             # Schema & Migrations cho cơ sở dữ liệu SQL Server
-│   ├── scripts/            # Kịch bản kiểm thử tự động Backend (281 test cases)
-│   ├── docs/               # Báo cáo kỹ thuật, API Contract & Kiến trúc hệ thống
-│   ├── package.json        # Dependencies Node.js
-│   └── .env.example        # Mẫu biến môi trường mẫu
+Hub_EL/
+├── hub-el/                                  # Web & Backend (Next.js 16, React 19, Prisma 6, Socket.IO 4)
+│   ├── server.js                            # Custom Server (Next.js + Socket.IO trên cổng 3000 + Sidecar manager)
+│   ├── src/                                 # Mã nguồn Next.js (App Router, API v1, Actions, Services, Components)
+│   ├── prisma/                              # schema.prisma & Migrations cho Microsoft SQL Server
+│   ├── scripts/
+│   │   ├── pronunciada-sidecar/             # Sidecar Python luyện phát âm (127.0.0.1:8001) + requirements.txt
+│   │   └── test_*.ts                        # Kịch bản kiểm thử Backend / Security / Pronunciation
+│   ├── docs/                                # Đặc tả & báo cáo kỹ thuật Web/Backend
+│   ├── package.json                         # Dependencies Node.js
+│   └── .env.example                         # Mẫu biến môi trường dùng chung (không chứa secret)
 │
-├── hub_el_mobile/          # Ứng dụng di động Flutter Native (Clean Architecture, BLoC)
-│   ├── lib/                # Mã nguồn Flutter (core, features, shared)
-│   ├── test/               # Bộ kiểm thử tự động Flutter (227 test cases)
-│   ├── android/            # Cấu hình Native Android (Kotlin, Gradle)
-│   ├── docs/               # Tài liệu kiểm thử, UI screenshots & nghiệm thu
-│   └── pubspec.yaml        # Dependencies Flutter
+├── hub_el_mobile/                           # Ứng dụng di động Flutter Android
+│   ├── lib/                                 # Mã nguồn Dart (core, features, shared)
+│   ├── test/                                # Unit & Widget tests Flutter
+│   ├── android/                             # Cấu hình Native Android (JDK 17, Gradle, Manifest)
+│   ├── docs/                                # API Contract, Design System & tài liệu kỹ thuật Mobile
+│   ├── pubspec.yaml                         # Dependencies Flutter (Dart ^3.13.3)
+│   └── README.md                            # Hướng dẫn setup Emulator, USB ADB Reverse & Google Sign-In SHA-1
 │
-├── .gitignore              # Bộ lọc Git bỏ qua thư mục build và dependencies
-└── README.md               # Tài liệu hướng dẫn cài đặt & khởi chạy dự án
+├── .gitignore                               # Loại trừ node_modules, .next, build, .venv, .hubel-storage, .env*
+└── README.md                                # Hướng dẫn onboarding tổng quan
 ```
 
 ---
 
-## 🚀 Hướng Dẫn Cài Đặt & Khởi Chạy
+## 🧱 Yêu Cầu Hệ Thống (Cho Máy Thành Viên Mới)
 
-### 1. Backend & Web (`hub-el`)
+- **Node.js**: `>= 20.9.0` (tương thích Next.js 16 & React 19)
+- **Microsoft SQL Server**: cổng `1433` (Windows cài SQL Server + bật TCP/IP; Linux/macOS có thể chạy qua Docker `mssql/server`)
+- **Python**: `3.10` – `3.13` (khuyến nghị `3.11`, kèm `venv` và `pip`; trên Linux cần cài thêm `libsndfile1` cho `soundfile`)
+- **Redis** *(khuyến nghị)* hoặc chạy chế độ dev local không Redis qua cờ `ALLOW_INSECURE_LOCAL_NO_REDIS="true"`
+- **Flutter SDK & Android Toolchain**:
+  - Flutter SDK có **Dart `^3.13.3`**
+  - **Java 17 (JDK 17)**
+  - Android Studio / Android SDK + `adb` (Android Emulator hoặc thiết bị thật bật USB Debugging)
 
-#### Yêu cầu hệ thống:
-- Node.js >= 18.18.0
-- Microsoft SQL Server (cổng 1433)
+---
 
-#### Cài đặt và chạy:
+## 🚀 Hướng Dẫn Setup & Khởi Chạy Từ Đầu (Nhánh `TanThanh`)
+
+### Bước 1: Clone repo & cài Backend / Web (`hub-el`)
+
+```bash
+git clone <repo-url> Hub_EL
+cd Hub_EL
+git checkout TanThanh
+cd hub-el
+npm install
+```
+
+### Bước 2: Tạo file `.env` cục bộ từ `.env.example`
+
+- **Windows (PowerShell)**: `copy .env.example .env`
+- **Linux / macOS**: `cp .env.example .env`
+
+Cập nhật tối thiểu các biến sau trong `hub-el/.env`:
+
+1. **`DATABASE_URL`**: Trỏ tới database SQL Server cục bộ của bạn (ví dụ `hub_el`).
+2. **`AUTH_SECRET`**: Chạy `npx auth secret` để tự sinh khóa riêng cho máy bạn.
+3. **Redis (bắt buộc chọn 1 trong 2)**:
+   - *Có Redis local/Upstash*: Giữ `REDIS_URL="redis://localhost:6379"` (hoặc cấu hình `UPSTASH_REDIS_REST_URL` + `UPSTASH_REDIS_REST_TOKEN`).
+   - *Không cài Redis (chỉ dev local)*: Comment `# REDIS_URL=...` và đặt `ALLOW_INSECURE_LOCAL_NO_REDIS="true"`. *(Nếu để `REDIS_URL` mà chưa bật Redis, các API yêu cầu auth/rate-limit sẽ trả HTTP `503 AUTH_SERVICE_UNAVAILABLE`.)*
+4. **Pronunciada Sidecar (luyện phát âm tiếng Anh cục bộ)**:
+   - `PRONUNCIATION_PROVIDER="pronunciada"`
+   - `PRONUNCIADA_SERVER_URL="http://127.0.0.1:8001"`
+   - `PRONUNCIADA_INTERNAL_TOKEN="<token-bí-mật-riêng-của-máy-bạn>"` *(bắt buộc non-empty, mỗi thành viên tự sinh ngẫu nhiên)*
+   - `PRONUNCIADA_AUTOSTART="true"`
+   - `PRONUNCIADA_STARTUP_TIMEOUT_MS="120000"` *(nên tăng lên `120000` ở lần chạy đầu để tải xong ~50 MB model ONNX)*
+   - `PRONUNCIADA_CACHE` *(tùy chọn; nếu bỏ trống Sidecar dùng thư mục temp cục bộ của hệ điều hành)*
+5. **Tùy chọn theo tính năng test**: `GEMINI_API_KEYS`, `YOUTUBE_API_KEYS`, `AUTH_GOOGLE_ID` / `AUTH_GOOGLE_SECRET`, `EMAIL_USER` / `EMAIL_PASS`.
+
+> ⚠️ **Lưu ý cách nạp `.env` và `.env.local` trong `server.js`**: `server.js` nạp `.env` trước rồi `.env.local` sau **không ghi đè** biến đã tồn tại. Không khai báo trùng key (đặc biệt để giá trị rỗng ở `.env` rồi định nghĩa lại ở `.env.local`).
+
+### Bước 3: Đồng bộ Database SQL Server (Prisma)
+
 ```bash
 cd hub-el
-
-# 1. Cài đặt dependencies
-npm install
-
-# 2. Thiết lập biến môi trường
-cp .env.example .env
-# (Cập nhật DATABASE_URL, GEMINI_API_KEYS, AUTH_SECRET vào .env)
-
-# 3. Đồng bộ cơ sở dữ liệu Prisma
 npx prisma generate
-npx prisma db push
-
-# 4. Khởi chạy máy chủ (kèm Socket.IO Realtime)
-node server.js
+npx prisma migrate deploy
 ```
-Máy chủ sẽ hoạt động tại `http://localhost:3000`.
 
----
+### Bước 4: Tạo Python virtualenv & cài dependencies Pronunciada Sidecar
 
-### 2. Mobile App Native (`hub_el_mobile`)
+**Windows (PowerShell):**
+```powershell
+cd hub-el
+python -m venv scripts\pronunciada-sidecar\.venv
+.\scripts\pronunciada-sidecar\.venv\Scripts\python.exe -m pip install --upgrade pip
+.\scripts\pronunciada-sidecar\.venv\Scripts\python.exe -m pip install -r scripts\pronunciada-sidecar\requirements.txt
+```
 
-#### Yêu cầu hệ thống:
-- Flutter SDK >= 3.24.0
-- Android Studio / Android SDK (cho Android Emulator hoặc thiết bị thật)
+**Linux / macOS:**
+```bash
+cd hub-el
+# Ubuntu/Debian: sudo apt-get install -y libsndfile1
+python3 -m venv scripts/pronunciada-sidecar/.venv
+./scripts/pronunciada-sidecar/.venv/bin/pip install --upgrade pip
+./scripts/pronunciada-sidecar/.venv/bin/pip install -r scripts/pronunciada-sidecar/requirements.txt
+```
 
-#### Cài đặt và chạy:
+### Bước 5: Khởi chạy Web + API + Socket.IO + Sidecar (1 lệnh duy nhất)
+
+```bash
+cd hub-el
+node server.js
+# hoặc: npm run dev
+```
+
+- **Web, REST API & Socket.IO**: `http://localhost:3000`
+- **Pronunciada Sidecar** *(tự khởi động cùng `server.js`)*: `http://127.0.0.1:8001/health`
+
+Xem chi tiết vận hành Sidecar tại [hub-el/scripts/pronunciada-sidecar/README.md](hub-el/scripts/pronunciada-sidecar/README.md) và hướng dẫn Backend đầy đủ tại [hub-el/README.md](hub-el/README.md).
+
+### Bước 6: Cài đặt & chạy Flutter Android (`hub_el_mobile`)
+
 ```bash
 cd hub_el_mobile
-
-# 1. Tải dependencies Flutter
 flutter pub get
-
-# 2. Chạy ứng dụng trên thiết bị / Android Emulator
-flutter run
 ```
 
----
-
-## 🧪 Kiểm Thử Hệ Thống (Automated Tests)
-
-- **Backend Tests (281/281 PASS):**
+- **Android Emulator** (mặc định dùng `http://10.0.2.2:3000`):
   ```bash
-  cd hub-el
-  npx tsx scripts/test_phase6_security_audit.ts
-  npx tsx scripts/test_store_backend.ts
-  npx tsx scripts/test_achievements_backend.ts
-  npx tsx scripts/test_vocabulary_backend.ts
-  npx tsx scripts/test_settings_backend.ts
-  npx tsx scripts/test_wiki_study_backend.ts
-  npx tsx scripts/test_friends_backend.ts
-  npx tsx scripts/test_gacha_backend.ts
-  npx tsx scripts/test_leaderboard_backend.ts
-  npx tsx scripts/test_chat_security.ts
+  flutter run
   ```
-
-- **Mobile App Tests (227/227 PASS):**
+- **Điện thoại Android thật qua cáp USB (ADB Reverse)** (dùng `http://127.0.0.1:3000`):
   ```bash
-  cd hub_el_mobile
-  flutter test
+  adb reverse tcp:3000 tcp:3000
+  flutter run --dart-define=USE_ADB_REVERSE=true
   ```
+- **Google Sign-In trên Android**: mỗi máy mới cần lấy **SHA-1** từ `~/.android/debug.keystore` cục bộ và thêm vào Android OAuth Client (`com.example.hub_el_mobile`) trên Google Cloud Console, đồng thời đảm bảo `AUTH_GOOGLE_ID` ở backend khớp Web Client ID trong `hub_el_mobile/lib/core/constants/app_environment.dart`.
+
+Xem chi tiết tại [hub_el_mobile/README.md](hub_el_mobile/README.md).
 
 ---
 
-## 🛡️ Bản Quyền & Giấy Phép
-...
+## 🔐 Phân Biệt Cấu Hình Dùng Chung vs Cấu Hình Local (Không Commit Secrets)
+
+| Loại | Thành phần | Quản lý trên Git |
+| --- | --- | --- |
+| **Cấu hình dùng chung** | `.env.example`, `package.json`, `package-lock.json`, `prisma/schema.prisma`, `prisma/migrations/*`, `scripts/pronunciada-sidecar/requirements.txt`, `pubspec.yaml`, `pubspec.lock`, `android/app/build.gradle.kts`, `AndroidManifest.xml`, `app_environment.dart` | **Có commit** |
+| **Cấu hình local từng máy** | `hub-el/.env`, `hub-el/.env.local`, `.venv/`, thư mục cache model ONNX (`PRONUNCIADA_CACHE`), `.hubel-storage/`, SQL Server DB cục bộ, `~/.android/debug.keystore`, `android/key.properties`, `PRONUNCIADA_INTERNAL_TOKEN` & `AUTH_SECRET` riêng của từng máy | **Tuyệt đối KHÔNG commit** |
+
+> Không bao giờ đưa API keys, mật khẩu database, OAuth client secret, `AUTH_SECRET`, `PRONUNCIADA_INTERNAL_TOKEN` thật hay file `.jks`/keystore vào tài liệu hoặc Git.
+
+---
+
+## 🧪 Kiểm Thử Cơ Bản
+
+```bash
+# Kiểm tra TypeScript & test Backend (trong hub-el/)
+cd hub-el
+npx tsc --noEmit
+npx tsx scripts/test_pronunciation_trainer.ts
+npx tsx scripts/test_vocabulary_multilingual.ts
+npx tsx scripts/test_phase6_security_audit.ts
+
+# Kiểm tra phân tích tĩnh & test Flutter (trong hub_el_mobile/)
+cd hub_el_mobile
+flutter analyze
+flutter test
+```

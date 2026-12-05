@@ -73,7 +73,7 @@ async function runTests() {
     // 1.1 Thẻ hợp lệ và đã sở hữu
     const cardRes = await getWikiStudyCardService(TEST_USER_ID, ownedCardId);
     assert(cardRes.success === true && cardRes.data?.card.id === ownedCardId, "1.1 Lấy thẻ hợp lệ thành công");
-    assert(cardRes.data?.user.aiTokens >= 10, "1.2 Trả về thông tin năng lượng và quyền lợi user");
+    assert((cardRes.data?.user.aiTokens ?? -1) >= 10, "1.2 Trả về thông tin năng lượng và quyền lợi user");
 
     // 1.2 Truy cập thẻ không thuộc sở hữu
     const unownedRes = await getWikiStudyCardService(TEST_USER_ID, unownedCardId);

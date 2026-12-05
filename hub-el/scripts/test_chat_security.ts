@@ -386,6 +386,7 @@ async function runSecurityAudit() {
         title: "Thẻ Thần Thoại",
         rarity: "SSR",
         imageUrl: "https://example.com/card.png",
+        aiContent: "Chưa generate",
       },
     });
   }

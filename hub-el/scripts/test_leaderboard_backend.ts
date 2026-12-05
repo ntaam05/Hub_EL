@@ -218,9 +218,9 @@ async function runLeaderboardTests() {
   const serverActionRes = await getLeaderboardData("STREAK", "ALL");
   assert(serverActionRes.success === true, "Server Action getLeaderboardData hoạt động bình thường");
   assert(Array.isArray(serverActionRes.data), "Server Action trả về mảng danh sách người chơi");
-  const firstItem = serverActionRes.data[0];
+  const firstItem = serverActionRes.data?.[0];
   assert(
-    firstItem && "id" in firstItem && "name" in firstItem && "scoreValue" in firstItem && "rank" in firstItem,
+    Boolean(firstItem && "id" in firstItem && "name" in firstItem && "scoreValue" in firstItem && "rank" in firstItem),
     "Server Action giữ nguyên 100% các trường dữ liệu Web mong đợi (id, name, scoreValue, rank...)"
   );
 
