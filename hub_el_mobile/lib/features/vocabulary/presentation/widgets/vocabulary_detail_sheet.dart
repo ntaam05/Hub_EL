@@ -8,12 +8,14 @@ class VocabularyDetailSheet extends StatelessWidget {
   final VocabularyItemEntity item;
   final VoidCallback onSpeak;
   final VoidCallback onViewContext;
+  final VoidCallback? onPracticePronunciation;
 
   const VocabularyDetailSheet({
     super.key,
     required this.item,
     required this.onSpeak,
     required this.onViewContext,
+    this.onPracticePronunciation,
   });
 
   static Future<void> show(
@@ -21,6 +23,7 @@ class VocabularyDetailSheet extends StatelessWidget {
     required VocabularyItemEntity item,
     required VoidCallback onSpeak,
     required VoidCallback onViewContext,
+    VoidCallback? onPracticePronunciation,
   }) {
     return showModalBottomSheet(
       context: context,
@@ -30,6 +33,7 @@ class VocabularyDetailSheet extends StatelessWidget {
         item: item,
         onSpeak: onSpeak,
         onViewContext: onViewContext,
+        onPracticePronunciation: onPracticePronunciation,
       ),
     );
   }
@@ -284,6 +288,32 @@ class VocabularyDetailSheet extends StatelessWidget {
                     ),
 
                     AppSpacing.gapV20,
+
+                    if (onPracticePronunciation != null) ...[
+                      OutlinedButton.icon(
+                        onPressed: () {
+                          Navigator.of(context).pop();
+                          onPracticePronunciation!();
+                        },
+                        icon: const Icon(LucideIcons.mic, size: 18),
+                        label: const Text(
+                          'LUYỆN PHÁT ÂM AI',
+                          style: TextStyle(
+                            fontWeight: FontWeight.w900,
+                            letterSpacing: 0.5,
+                          ),
+                        ),
+                        style: OutlinedButton.styleFrom(
+                          foregroundColor: const Color(0xFF6366F1),
+                          side: const BorderSide(color: Color(0xFF6366F1)),
+                          minimumSize: const Size(double.infinity, 48),
+                          shape: RoundedRectangleBorder(
+                            borderRadius: BorderRadius.circular(14),
+                          ),
+                        ),
+                      ),
+                      AppSpacing.gapV12,
+                    ],
 
                     // Nút mở ngữ cảnh
                     ElevatedButton.icon(

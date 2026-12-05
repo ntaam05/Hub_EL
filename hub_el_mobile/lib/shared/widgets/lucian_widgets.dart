@@ -91,7 +91,36 @@ class _LucianMeteorBackgroundState extends State<LucianMeteorBackground>
     _controller = AnimationController(
       vsync: this,
       duration: const Duration(seconds: 7),
-    )..repeat();
+    );
+  }
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    _syncAnimationState();
+  }
+
+  @override
+  void didUpdateWidget(covariant LucianMeteorBackground oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.showMeteors != widget.showMeteors) {
+      _syncAnimationState();
+    }
+  }
+
+  void _syncAnimationState() {
+    final disableAnimations =
+        MediaQuery.maybeOf(context)?.disableAnimations ?? false;
+    final tickerEnabled = TickerMode.valuesOf(context).enabled;
+    final shouldAnimate = widget.showMeteors && !disableAnimations && tickerEnabled;
+
+    if (shouldAnimate) {
+      if (!_controller.isAnimating) {
+        _controller.repeat();
+      }
+    } else if (_controller.isAnimating) {
+      _controller.stop();
+    }
   }
 
   @override

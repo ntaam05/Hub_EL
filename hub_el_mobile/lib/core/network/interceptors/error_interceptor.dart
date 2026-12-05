@@ -3,6 +3,49 @@ import '../../errors/app_exceptions.dart';
 
 /// Interceptor phân rã lỗi HTTP từ Dio thành các AppException có cấu trúc
 class ErrorInterceptor extends Interceptor {
+  /// Trích xuất `{ code, message }` chuẩn hóa cho cả nested envelope
+  /// (`{ error: { code, message } }`) và flat envelope (`{ error: "...", code: "..." }`).
+  static ({String? code, String? message}) extractApiError(dynamic data) {
+    if (data is Map) {
+      final rawError = data['error'];
+      if (rawError is Map) {
+        final nestedMsg = rawError['message']?.toString();
+        final outerMsg = data['message']?.toString();
+        final nestedCode = rawError['code']?.toString();
+        final outerCode = data['code']?.toString();
+        return (
+          code: (nestedCode != null && nestedCode.isNotEmpty)
+              ? nestedCode.toUpperCase()
+              : (outerCode != null && outerCode.isNotEmpty ? outerCode.toUpperCase() : null),
+          message: (nestedMsg != null && nestedMsg.isNotEmpty)
+              ? nestedMsg
+              : (outerMsg != null && outerMsg.isNotEmpty ? outerMsg : null),
+        );
+      }
+      final flatMsg = rawError?.toString() ?? data['message']?.toString();
+      final flatCode = data['code']?.toString();
+      return (
+        code: (flatCode != null && flatCode.isNotEmpty) ? flatCode.toUpperCase() : null,
+        message: (flatMsg != null && flatMsg.isNotEmpty) ? flatMsg : null,
+      );
+    }
+    if (data is String && data.isNotEmpty) {
+      return (code: null, message: data);
+    }
+    return (code: null, message: null);
+  }
+
+  /// Chỉ nhận diện các thông điệp khóa tài khoản rõ ràng, tránh nhầm lỗi 403 khác
+  /// (vd: khóa học / khóa tính năng) thành USER_BANNED.
+  static bool isExplicitBanMessage(String? message) {
+    if (message == null || message.isEmpty) return false;
+    final lower = message.toLowerCase();
+    return lower.contains('tài khoản của bạn đã bị khóa') ||
+        lower.contains('tài khoản đã bị khóa') ||
+        lower.contains('bị khóa bởi quản trị viên') ||
+        lower.contains('account suspended');
+  }
+
   @override
   void onError(DioException err, ErrorInterceptorHandler handler) {
     final appException = mapDioException(err);
@@ -71,15 +114,9 @@ class ErrorInterceptor extends Interceptor {
     final statusCode = response.statusCode ?? 500;
     final data = response.data;
 
-    String? serverError;
-    String? errorCode;
-
-    if (data is Map) {
-      serverError = data['error']?.toString() ?? data['message']?.toString();
-      errorCode = data['code']?.toString();
-    } else if (data is String) {
-      serverError = data;
-    }
+    final extracted = extractApiError(data);
+    final serverError = extracted.message;
+    final errorCode = extracted.code;
 
     final message = serverError ?? 'Đã có lỗi xảy ra (HTTP $statusCode).';
 
@@ -105,7 +142,7 @@ class ErrorInterceptor extends Interceptor {
         return UnauthorizedException(message, errorCode ?? 'UNAUTHORIZED');
 
       case 403:
-        if (errorCode == 'USER_BANNED' || message.toLowerCase().contains('khóa')) {
+        if (errorCode == 'USER_BANNED' || isExplicitBanMessage(message)) {
           return ForbiddenException.userBanned(message);
         }
         return ForbiddenException(message: message, code: errorCode ?? 'FORBIDDEN');

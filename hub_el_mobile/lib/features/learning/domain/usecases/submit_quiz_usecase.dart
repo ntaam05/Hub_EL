@@ -8,23 +8,14 @@ class SubmitQuizUseCase {
   SubmitQuizUseCase(this.repository);
 
   Future<ApiResult<QuizResultEntity>> call({
-    required String videoId,
+    required String sessionId,
     String? videoTitle,
     String? channelName,
-    required int score,
-    required int correctCount,
-    required int totalQuizzes,
-    dynamic questionsData,
   }) {
     return repository.submitQuiz(
-      videoId: videoId,
+      sessionId: sessionId,
       videoTitle: videoTitle,
       channelName: channelName,
-      score: score,
-      correctCount: correctCount,
-      totalQuizzes: totalQuizzes,
-      questionsData: questionsData,
     );
   }
 }
-

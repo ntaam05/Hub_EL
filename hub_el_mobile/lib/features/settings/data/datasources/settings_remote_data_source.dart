@@ -5,7 +5,7 @@ import '../models/settings_models.dart';
 
 abstract class SettingsRemoteDataSource {
   Future<ApiResult<SecurityInfoModel>> getSecurityInfo();
-  Future<ApiResult<String>> sendOtp();
+  Future<ApiResult<String>> sendOtp({String? purpose});
   Future<ApiResult<String>> verifyOtp(String code);
   Future<ApiResult<String>> changePassword(String oldPassword, String newPassword);
   Future<ApiResult<String>> resetPassword(String code, String newPassword);
@@ -14,7 +14,7 @@ abstract class SettingsRemoteDataSource {
   Future<ApiResult<NotificationSettingsModel>> getNotificationSettings();
   Future<ApiResult<String>> updateNotificationSettings(Map<String, dynamic> data);
   Future<ApiResult<String>> submitFeedback(String content, {String? category});
-  Future<ApiResult<String>> deleteAccount();
+  Future<ApiResult<String>> deleteAccount({String? password, String? otpCode});
   Future<ApiResult<List<String>>> getInterestTags();
 }
 
@@ -40,10 +40,12 @@ class SettingsRemoteDataSourceImpl implements SettingsRemoteDataSource {
   }
 
   @override
-  Future<ApiResult<String>> sendOtp() async {
+  Future<ApiResult<String>> sendOtp({String? purpose}) async {
     return dioClient.post<String>(
       ApiEndpoints.settingsSendOtp,
-      data: {},
+      data: {
+        if (purpose != null && purpose.isNotEmpty) 'purpose': purpose,
+      },
       fromJson: (json) {
         if (json is Map<String, dynamic>) {
           return json['message']?.toString() ?? 'Đã gửi mã xác thực qua Email.';
@@ -180,10 +182,13 @@ class SettingsRemoteDataSourceImpl implements SettingsRemoteDataSource {
   }
 
   @override
-  Future<ApiResult<String>> deleteAccount() async {
+  Future<ApiResult<String>> deleteAccount({String? password, String? otpCode}) async {
     return dioClient.post<String>(
       ApiEndpoints.settingsDeleteAccount,
-      data: {},
+      data: {
+        if (password != null && password.isNotEmpty) 'password': password,
+        if (otpCode != null && otpCode.trim().isNotEmpty) 'otpCode': otpCode.trim(),
+      },
       fromJson: (json) {
         if (json is Map<String, dynamic>) {
           return json['message']?.toString() ?? 'Tài khoản đã được xóa vĩnh viễn!';

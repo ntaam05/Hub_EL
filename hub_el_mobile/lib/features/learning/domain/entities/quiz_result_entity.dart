@@ -1,9 +1,12 @@
+import 'quiz_question_entity.dart';
+
 class QuizResultEntity {
   final int score;
   final int correctCount;
   final int totalQuizzes;
   final int earnedXP;
   final int earnedCoins;
+  final List<QuizAnswerFeedbackEntity> verifiedAnswers;
 
   const QuizResultEntity({
     required this.score,
@@ -11,6 +14,7 @@ class QuizResultEntity {
     required this.totalQuizzes,
     required this.earnedXP,
     required this.earnedCoins,
+    this.verifiedAnswers = const [],
   });
 
   double get percentage =>
@@ -18,4 +22,3 @@ class QuizResultEntity {
 
   bool get isPassed => percentage >= 50.0;
 }
-

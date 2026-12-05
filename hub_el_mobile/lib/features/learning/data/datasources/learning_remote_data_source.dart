@@ -27,19 +27,18 @@ abstract class ILearningRemoteDataSource {
     int count = 5,
     String? mode,
   });
+  Future<ApiResult<QuizAnswerFeedbackModel>> answerQuizQuestion({
+    required String sessionId,
+    required String questionId,
+    required String selectedOption,
+  });
   Future<ApiResult<QuizQuestionModel>> generateNextQuestion({
-    required String videoId,
-    required int difficultyLevel,
-    List<String> previousQuestions = const [],
+    required String sessionId,
   });
   Future<ApiResult<QuizResultModel>> submitQuiz({
-    required String videoId,
+    required String sessionId,
     String? videoTitle,
     String? channelName,
-    required int score,
-    required int correctCount,
-    required int totalQuizzes,
-    dynamic questionsData,
   });
 }
 
@@ -179,49 +178,60 @@ class LearningRemoteDataSource implements ILearningRemoteDataSource {
   }
 
   @override
+  Future<ApiResult<QuizAnswerFeedbackModel>> answerQuizQuestion({
+    required String sessionId,
+    required String questionId,
+    required String selectedOption,
+  }) async {
+    return dioClient.post<QuizAnswerFeedbackModel>(
+      ApiEndpoints.videoAnswerQuiz,
+      data: {
+        'sessionId': sessionId,
+        'questionId': questionId,
+        'selectedOption': selectedOption,
+      },
+      fromJson: (json) => QuizAnswerFeedbackModel.fromJson(json as Map<String, dynamic>),
+    );
+  }
+
+  @override
   Future<ApiResult<QuizQuestionModel>> generateNextQuestion({
-    required String videoId,
-    required int difficultyLevel,
-    List<String> previousQuestions = const [],
+    required String sessionId,
   }) async {
     return dioClient.post<QuizQuestionModel>(
       ApiEndpoints.videoNextQuiz,
       data: {
-        'videoId': videoId,
-        'difficultyLevel': difficultyLevel,
-        'previousQuestions': previousQuestions,
+        'sessionId': sessionId,
       },
       options: Options(receiveTimeout: const Duration(seconds: 90)),
       fromJson: (json) {
-        final map = json as Map<String, dynamic>;
+        final raw = json as Map<String, dynamic>;
+        final map = raw['data'] is Map<String, dynamic>
+            ? raw['data'] as Map<String, dynamic>
+            : raw;
         final rawQ = map['question'] is Map<String, dynamic>
             ? map['question'] as Map<String, dynamic>
             : map;
-        return QuizQuestionModel.fromJson(rawQ);
+        final diff = map['difficultyLevel'] is num
+            ? (map['difficultyLevel'] as num).toInt()
+            : null;
+        return QuizQuestionModel.fromJson(rawQ, difficultyLevel: diff);
       },
     );
   }
 
   @override
   Future<ApiResult<QuizResultModel>> submitQuiz({
-    required String videoId,
+    required String sessionId,
     String? videoTitle,
     String? channelName,
-    required int score,
-    required int correctCount,
-    required int totalQuizzes,
-    dynamic questionsData,
   }) async {
     return dioClient.post<QuizResultModel>(
       ApiEndpoints.videoSubmitQuiz,
       data: {
-        'videoId': videoId,
-        'videoTitle': videoTitle,
-        'channelName': channelName,
-        'score': score,
-        'correctCount': correctCount,
-        'totalQuizzes': totalQuizzes,
-        'questionsData': ?questionsData,
+        'sessionId': sessionId,
+        'videoTitle': ?videoTitle,
+        'channelName': ?channelName,
       },
       fromJson: (json) => QuizResultModel.fromJson(json as Map<String, dynamic>),
     );

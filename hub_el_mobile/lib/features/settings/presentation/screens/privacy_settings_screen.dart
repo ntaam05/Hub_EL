@@ -135,49 +135,53 @@ class _PrivacySettingsScreenState extends State<PrivacySettingsScreen> {
                 ),
                 AppSpacing.gapV20,
 
-                _buildSectionHeader('Tương tác xã hội & Hồ sơ'),
+                _buildSectionHeader('Hồ sơ cá nhân'),
                 _buildCardContainer(
                   isDark,
                   children: [
                     _buildSwitchTile(
-                      title: 'Cho phép nhận lời mời kết bạn',
-                      subtitle: 'Người dùng khác có thể gửi yêu cầu kết bạn cho bạn',
-                      value: _localSettings.allowFriendRequests,
-                      onChanged: (val) {
-                        setState(() => _localSettings = _localSettings.copyWith(allowFriendRequests: val));
-                      },
-                      isDark: isDark,
-                    ),
-                    const Divider(height: 1),
-                    _buildSwitchTile(
                       title: 'Hồ sơ công khai',
-                      subtitle: 'Hiển thị thông tin hồ sơ cho người dùng khác',
+                      subtitle: 'Cho phép người khác xem danh sách bạn bè, thành tựu và chỉ số học tập',
                       value: _localSettings.publicProfile,
                       onChanged: (val) {
                         setState(() => _localSettings = _localSettings.copyWith(publicProfile: val));
                       },
                       isDark: isDark,
                     ),
-                    const Divider(height: 1),
-                    _buildSwitchTile(
-                      title: 'Hiển thị kho đồ & Thẻ bài',
-                      subtitle: 'Cho phép bạn bè xem danh sách thẻ tri thức đã sở hữu',
-                      value: _localSettings.showInventory,
-                      onChanged: (val) {
-                        setState(() => _localSettings = _localSettings.copyWith(showInventory: val));
-                      },
-                      isDark: isDark,
-                    ),
-                    const Divider(height: 1),
-                    _buildSwitchTile(
-                      title: 'Hiển thị thứ hạng trên Bảng xếp hạng',
-                      subtitle: 'Công khai vị trí xếp hạng của bạn với cộng đồng',
-                      value: _localSettings.showRank,
-                      onChanged: (val) {
-                        setState(() => _localSettings = _localSettings.copyWith(showRank: val));
-                      },
-                      isDark: isDark,
-                    ),
+                    if (_localSettings.publicProfile) ...[
+                      const Divider(height: 16),
+                      Padding(
+                        padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            const Text('Phạm vi xem hồ sơ:', style: TextStyle(fontSize: 13, fontWeight: FontWeight.w600)),
+                            AppSpacing.gapV8,
+                            Row(
+                              children: [
+                                ChoiceChip(
+                                  label: const Text('Mọi người'),
+                                  selected: _localSettings.profileScope == 'everyone',
+                                  selectedColor: AppColors.primaryLight.withValues(alpha: 0.25),
+                                  onSelected: (val) {
+                                    if (val) setState(() => _localSettings = _localSettings.copyWith(profileScope: 'everyone'));
+                                  },
+                                ),
+                                const SizedBox(width: 10),
+                                ChoiceChip(
+                                  label: const Text('Chỉ bạn bè'),
+                                  selected: _localSettings.profileScope == 'friends',
+                                  selectedColor: AppColors.primaryLight.withValues(alpha: 0.25),
+                                  onSelected: (val) {
+                                    if (val) setState(() => _localSettings = _localSettings.copyWith(profileScope: 'friends'));
+                                  },
+                                ),
+                              ],
+                            ),
+                          ],
+                        ),
+                      ),
+                    ],
                   ],
                 ),
                 AppSpacing.gapV24,

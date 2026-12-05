@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
 
+import '../../../../core/storage/remember_me_storage_service.dart';
 import '../../../../core/theme/app_colors.dart';
 import '../../../../core/theme/app_spacing.dart';
 import '../../../../core/theme/app_text_styles.dart';
@@ -15,7 +16,9 @@ import 'forgot_password_screen.dart';
 import 'register_screen.dart';
 
 class LoginScreen extends StatefulWidget {
-  const LoginScreen({super.key});
+  final IRememberMeStorage? rememberMeStorage;
+
+  const LoginScreen({super.key, this.rememberMeStorage});
 
   @override
   State<LoginScreen> createState() => _LoginScreenState();
@@ -27,6 +30,34 @@ class _LoginScreenState extends State<LoginScreen> {
   final _passwordController = TextEditingController();
   bool _rememberMe = false;
   int _shakeTrigger = 0;
+
+  IRememberMeStorage get _rememberMeStorage {
+    if (widget.rememberMeStorage != null) return widget.rememberMeStorage!;
+    try {
+      return context.read<AuthBloc>().rememberMeStorage;
+    } catch (_) {
+      return RememberMeStorageService();
+    }
+  }
+
+  @override
+  void initState() {
+    super.initState();
+    _loadRememberedEmail();
+  }
+
+  Future<void> _loadRememberedEmail() async {
+    final savedEmail = await _rememberMeStorage.getRememberedEmail();
+    if (!mounted) return;
+    if (savedEmail != null &&
+        savedEmail.isNotEmpty &&
+        _emailController.text.isEmpty) {
+      setState(() {
+        _emailController.text = savedEmail;
+        _rememberMe = true;
+      });
+    }
+  }
 
   @override
   void dispose() {
@@ -131,11 +162,6 @@ class _LoginScreenState extends State<LoginScreen> {
                                 ],
                               ),
                             ),
-                            AppSpacing.gapV16,
-                            const Text(
-                              'Bạn có thể đăng nhập ngay với tài khoản Google đang có trên máy để tiếp tục:',
-                              style: TextStyle(fontSize: 12),
-                            ),
                           ],
                         ),
                       ),
@@ -143,19 +169,6 @@ class _LoginScreenState extends State<LoginScreen> {
                         TextButton(
                           onPressed: () => Navigator.of(ctx).pop(),
                           child: const Text('Đóng'),
-                        ),
-                        ElevatedButton.icon(
-                          icon: const Icon(LucideIcons.logIn, size: 16),
-                          label: const Text('Đăng nhập hoangtam4472@gmail.com'),
-                          onPressed: () {
-                            Navigator.of(ctx).pop();
-                            context.read<AuthBloc>().add(
-                              const AuthGoogleSignInRequested(
-                                email: 'hoangtam4472@gmail.com',
-                                name: 'Hoàng Nhật Tâm',
-                              ),
-                            );
-                          },
                         ),
                       ],
                     ),
@@ -303,8 +316,13 @@ class _LoginScreenState extends State<LoginScreen> {
                             children: [
                               Checkbox(
                                 value: _rememberMe,
-                                onChanged: (val) =>
-                                    setState(() => _rememberMe = val ?? false),
+                                onChanged: (val) {
+                                  final next = val ?? false;
+                                  setState(() => _rememberMe = next);
+                                  if (!next) {
+                                    _rememberMeStorage.clearRememberedEmail();
+                                  }
+                                },
                                 activeColor: AppColors.primary,
                                 shape: RoundedRectangleBorder(
                                   borderRadius: AppRadius.borderSm,

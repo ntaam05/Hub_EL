@@ -3,6 +3,12 @@ import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
 import '../../../../core/theme/app_colors.dart';
 import '../../../../core/theme/app_spacing.dart';
+import '../../../wiki/domain/repositories/wiki_repository.dart';
+import '../../../wiki/domain/usecases/finish_wiki_study_usecase.dart';
+import '../../../wiki/domain/usecases/generate_wiki_study_usecase.dart';
+import '../../../wiki/domain/usecases/get_wiki_study_card_usecase.dart';
+import '../../../wiki/domain/usecases/keep_wiki_card_star_usecase.dart';
+import '../../../wiki/presentation/bloc/wiki_study_bloc.dart';
 import '../../../wiki/presentation/screens/wiki_study_screen.dart';
 import '../../domain/entities/vocabulary_entities.dart';
 import '../cubit/vocabulary_cubit.dart';
@@ -364,10 +370,20 @@ class VocabularyContextModal extends StatelessWidget {
         // Nút hành động "Đến bài học"
         ElevatedButton.icon(
           onPressed: () {
+            final wikiRepository = context.read<IWikiRepository>();
+            final navigator = Navigator.of(context);
             onClose();
-            Navigator.of(context).push(
+            navigator.push(
               MaterialPageRoute(
-                builder: (_) => WikiStudyScreen(cardId: data.cardId),
+                builder: (_) => BlocProvider<WikiStudyBloc>(
+                  create: (_) => WikiStudyBloc(
+                    getWikiStudyCardUseCase: GetWikiStudyCardUseCase(repository: wikiRepository),
+                    generateWikiStudyUseCase: GenerateWikiStudyUseCase(repository: wikiRepository),
+                    finishWikiStudyUseCase: FinishWikiStudyUseCase(repository: wikiRepository),
+                    keepWikiCardStarUseCase: KeepWikiCardStarUseCase(repository: wikiRepository),
+                  ),
+                  child: WikiStudyScreen(cardId: data.cardId),
+                ),
               ),
             );
           },

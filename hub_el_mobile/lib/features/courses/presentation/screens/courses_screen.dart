@@ -1,7 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
 import '../../../../core/constants/api_endpoints.dart';
-import '../../../../core/network/dio_client.dart';
+import '../../../../core/network/dio_client_provider.dart';
 import '../../../../core/theme/app_colors.dart';
 import '../../../../shared/widgets/lucian_widgets.dart';
 import '../../data/models/course_model.dart';
@@ -32,8 +32,9 @@ class _CoursesScreenState extends State<CoursesScreen> {
     });
 
     try {
-      final dioClient = DioClient();
+      final dioClient = resolveDioClient(context);
       final res = await dioClient.dio.get(ApiEndpoints.courses);
+      if (!mounted) return;
       if (res.data != null && res.data['success'] == true) {
         final list = (res.data['data']?['playlists'] as List<dynamic>? ?? [])
             .map((item) => CoursePlaylistModel.fromJson(item as Map<String, dynamic>))
@@ -49,6 +50,7 @@ class _CoursesScreenState extends State<CoursesScreen> {
         });
       }
     } catch (e) {
+      if (!mounted) return;
       setState(() {
         _error = 'Lỗi kết nối máy chủ: $e';
         _isLoading = false;

@@ -1,5 +1,7 @@
 import 'package:flutter_bloc/flutter_bloc.dart';
 import '../../../../core/network/api_result.dart';
+import '../../../authentication/domain/entities/user_entity.dart';
+import '../../domain/entities/store_entities.dart';
 import '../../domain/usecases/store_usecases.dart';
 import 'store_state.dart';
 
@@ -31,6 +33,31 @@ class StoreCubit extends Cubit<StoreState> {
 
   void resetPayment() {
     emit(state.copyWith(clearPayment: true, clearMessages: true));
+  }
+
+  /// Đồng bộ số dư trên StoreCubit từ UserEntity mới nhất của AuthBloc
+  /// để header và màn hình cửa hàng không hiển thị số dư cũ.
+  void syncBalanceFromUser(UserEntity user) {
+    final currentCatalog = state.catalog;
+    if (currentCatalog == null) return;
+    final updatedBalance = StoreBalanceEntity(
+      freeCoins: user.freeCoins,
+      aiTokens: user.aiTokens,
+      premiumCoins: user.premiumCoins,
+      stardust: user.stardust,
+      isPro: user.isPro,
+      premiumExpiresAt: currentCatalog.balance.premiumExpiresAt,
+      level: user.level,
+      rawMaxEnergy: user.maxEnergy,
+    );
+    emit(state.copyWith(
+      catalog: StoreCatalogEntity(
+        balance: updatedBalance,
+        exchangeRules: currentCatalog.exchangeRules,
+        vipPlans: currentCatalog.vipPlans,
+        coinPackages: currentCatalog.coinPackages,
+      ),
+    ));
   }
 
   Future<void> loadCatalog({bool showLoading = true}) async {

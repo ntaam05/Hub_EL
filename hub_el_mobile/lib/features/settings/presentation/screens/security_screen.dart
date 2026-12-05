@@ -152,7 +152,8 @@ class _SecurityScreenState extends State<SecurityScreen> with SingleTickerProvid
         listener: (context, state) {
           if (state.errorMessage != null &&
               (state.passwordStatus == SettingsActionStatus.error ||
-                  state.otpStatus == OtpStatus.error)) {
+                  state.otpStatus == OtpStatus.error ||
+                  state.deleteAccountStatus == SettingsActionStatus.error)) {
             ScaffoldMessenger.of(context).showSnackBar(
               SnackBar(
                 content: Text(state.errorMessage!),
@@ -544,53 +545,123 @@ class _SecurityScreenState extends State<SecurityScreen> with SingleTickerProvid
   }
 
   Future<void> _showDeleteAccountConfirmationDialog() async {
-    final confirmed = await showDialog<bool>(
+    final cubit = context.read<SettingsCubit>();
+    final hasPassword = cubit.state.securityInfo?.hasPassword ?? false;
+    final inputController = TextEditingController();
+    String? validationError;
+
+    final reauthPayload = await showDialog<Map<String, String>>(
       context: context,
       builder: (dialogCtx) {
-        return AlertDialog(
-          backgroundColor: const Color(0xFF0F172A),
-          shape: RoundedRectangleBorder(
-            borderRadius: BorderRadius.circular(20),
-            side: const BorderSide(color: Colors.redAccent),
-          ),
-          title: const Row(
-            children: [
-              Icon(LucideIcons.alertTriangle, color: Colors.redAccent, size: 24),
-              SizedBox(width: 10),
-              Flexible(
-                child: Text(
-                  'Xác nhận xóa tài khoản?',
-                  style: TextStyle(color: Colors.white, fontSize: 17, fontWeight: FontWeight.bold),
+        return StatefulBuilder(
+          builder: (ctx, setDialogState) {
+            return AlertDialog(
+              backgroundColor: const Color(0xFF0F172A),
+              shape: RoundedRectangleBorder(
+                borderRadius: BorderRadius.circular(20),
+                side: const BorderSide(color: Colors.redAccent),
+              ),
+              title: const Row(
+                children: [
+                  Icon(LucideIcons.alertTriangle, color: Colors.redAccent, size: 24),
+                  SizedBox(width: 10),
+                  Flexible(
+                    child: Text(
+                      'Xác nhận xóa tài khoản?',
+                      style: TextStyle(color: Colors.white, fontSize: 17, fontWeight: FontWeight.bold),
+                    ),
+                  ),
+                ],
+              ),
+              content: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  const Text(
+                    'Hành động này KHÔNG THỂ HOÀN TÁC! Toàn bộ tiến trình học tập, năng lượng, thẻ bài Wiki, XP và bạn bè của bạn sẽ bị xóa vĩnh viễn khỏi Hub-EL.',
+                    style: TextStyle(color: Colors.white70, fontSize: 13, height: 1.5),
+                  ),
+                  const SizedBox(height: 14),
+                  if (!hasPassword) ...[
+                    BlocBuilder<SettingsCubit, SettingsState>(
+                      builder: (context, state) {
+                        return Align(
+                          alignment: Alignment.centerRight,
+                          child: TextButton(
+                            onPressed: state.otpCountdown > 0 || state.otpStatus == OtpStatus.sending
+                                ? null
+                                : () => cubit.sendOtp(purpose: 'delete_account'),
+                            child: Text(
+                              state.otpCountdown > 0
+                                  ? 'Gửi lại OTP (${state.otpCountdown}s)'
+                                  : 'Gửi mã OTP về Email',
+                              style: const TextStyle(color: Colors.amberAccent, fontSize: 12),
+                            ),
+                          ),
+                        );
+                      },
+                    ),
+                  ],
+                  TextField(
+                    controller: inputController,
+                    obscureText: hasPassword,
+                    keyboardType: hasPassword ? TextInputType.text : TextInputType.number,
+                    style: const TextStyle(color: Colors.white, fontSize: 14),
+                    decoration: InputDecoration(
+                      hintText: hasPassword ? 'Nhập mật khẩu để xác nhận' : 'Nhập mã OTP 6 số từ Email',
+                      hintStyle: const TextStyle(color: Colors.white38, fontSize: 13),
+                      errorText: validationError,
+                      filled: true,
+                      fillColor: const Color(0xFF1E293B),
+                      border: OutlineInputBorder(
+                        borderRadius: BorderRadius.circular(10),
+                        borderSide: const BorderSide(color: Color(0xFF334155)),
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+              actions: [
+                TextButton(
+                  onPressed: () => Navigator.of(dialogCtx).pop(null),
+                  child: const Text('Hủy', style: TextStyle(color: Colors.white60)),
                 ),
-              ),
-            ],
-          ),
-          content: const Text(
-            'Hành động này KHÔNG THỂ HOÀN TÁC! Toàn bộ tiến trình học tập, năng lượng, thẻ bài Wiki, XP và bạn bè của bạn sẽ bị xóa vĩnh viễn khỏi Hub-EL.\n\nBạn có chắc chắn muốn tiếp tục không?',
-            style: TextStyle(color: Colors.white70, fontSize: 13, height: 1.5),
-          ),
-          actions: [
-            TextButton(
-              onPressed: () => Navigator.of(dialogCtx).pop(false),
-              child: const Text('Hủy', style: TextStyle(color: Colors.white60)),
-            ),
-            ElevatedButton(
-              onPressed: () => Navigator.of(dialogCtx).pop(true),
-              style: ElevatedButton.styleFrom(
-                backgroundColor: AppColors.error,
-                foregroundColor: Colors.white,
-                shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
-              ),
-              child: const Text('XÓA VĨNH VIỄN', style: TextStyle(fontWeight: FontWeight.bold)),
-            ),
-          ],
+                ElevatedButton(
+                  onPressed: () {
+                    final value = inputController.text.trim();
+                    if (value.isEmpty) {
+                      setDialogState(() {
+                        validationError = hasPassword
+                            ? 'Vui lòng nhập mật khẩu hiện tại'
+                            : 'Vui lòng nhập mã OTP 6 số';
+                      });
+                      return;
+                    }
+                    Navigator.of(dialogCtx).pop(
+                      hasPassword ? {'password': inputController.text} : {'otpCode': value},
+                    );
+                  },
+                  style: ElevatedButton.styleFrom(
+                    backgroundColor: AppColors.error,
+                    foregroundColor: Colors.white,
+                    shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
+                  ),
+                  child: const Text('XÓA VĨNH VIỄN', style: TextStyle(fontWeight: FontWeight.bold)),
+                ),
+              ],
+            );
+          },
         );
       },
     );
 
-    if (confirmed == true && mounted) {
-      final cubit = context.read<SettingsCubit>();
-      final ok = await cubit.deleteAccount();
+    inputController.dispose();
+
+    if (reauthPayload != null && mounted) {
+      final ok = await cubit.deleteAccount(
+        password: reauthPayload['password'],
+        otpCode: reauthPayload['otpCode'],
+      );
       if (ok && mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
           const SnackBar(

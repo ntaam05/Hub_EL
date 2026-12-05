@@ -16,6 +16,7 @@ class QuizGenerating extends QuizState {
 }
 
 class QuizLoaded extends QuizState {
+  final String sessionId;
   final String videoId;
   final List<QuizQuestionEntity> questions;
   final int totalCount;
@@ -23,6 +24,8 @@ class QuizLoaded extends QuizState {
   final int difficultyLevel;
   final Map<int, int> questionDifficulties;
   final bool isLoadingNext;
+  final bool isCheckingAnswer;
+  final bool isPracticeRetry;
   final String? nextQuestionError;
   final Map<int, String> userAnswers;
   final bool isSubmitted;
@@ -31,6 +34,7 @@ class QuizLoaded extends QuizState {
   final bool showRewardModal;
 
   const QuizLoaded({
+    this.sessionId = '',
     required this.videoId,
     required this.questions,
     int? totalCount,
@@ -38,6 +42,8 @@ class QuizLoaded extends QuizState {
     this.difficultyLevel = 2,
     this.questionDifficulties = const {0: 2},
     this.isLoadingNext = false,
+    this.isCheckingAnswer = false,
+    this.isPracticeRetry = false,
     this.nextQuestionError,
     this.userAnswers = const {},
     this.isSubmitted = false,
@@ -52,12 +58,14 @@ class QuizLoaded extends QuizState {
   /// Đã trả lời hết tất cả câu hỏi hay chưa
   bool get isAllAnswered => userAnswers.length >= totalCount;
 
-  /// Tính số câu đúng dựa trên danh sách câu hỏi
+  /// Tính số câu đúng dựa trên danh sách câu hỏi đã được server xác minh
   int get calculatedCorrectCount {
     int count = 0;
     for (int i = 0; i < questions.length; i++) {
-      if (userAnswers[i] != null &&
-          userAnswers[i]!.trim().toUpperCase() == questions[i].correctAnswer.trim().toUpperCase()) {
+      final correct = questions[i].correctAnswer.trim().toUpperCase();
+      if (correct.isNotEmpty &&
+          userAnswers[i] != null &&
+          userAnswers[i]!.trim().toUpperCase() == correct) {
         count++;
       }
     }
@@ -65,6 +73,7 @@ class QuizLoaded extends QuizState {
   }
 
   QuizLoaded copyWith({
+    String? sessionId,
     String? videoId,
     List<QuizQuestionEntity>? questions,
     int? totalCount,
@@ -72,6 +81,8 @@ class QuizLoaded extends QuizState {
     int? difficultyLevel,
     Map<int, int>? questionDifficulties,
     bool? isLoadingNext,
+    bool? isCheckingAnswer,
+    bool? isPracticeRetry,
     String? nextQuestionError,
     bool clearNextQuestionError = false,
     Map<int, String>? userAnswers,
@@ -81,6 +92,7 @@ class QuizLoaded extends QuizState {
     bool? showRewardModal,
   }) {
     return QuizLoaded(
+      sessionId: sessionId ?? this.sessionId,
       videoId: videoId ?? this.videoId,
       questions: questions ?? this.questions,
       totalCount: totalCount ?? this.totalCount,
@@ -88,7 +100,11 @@ class QuizLoaded extends QuizState {
       difficultyLevel: difficultyLevel ?? this.difficultyLevel,
       questionDifficulties: questionDifficulties ?? this.questionDifficulties,
       isLoadingNext: isLoadingNext ?? this.isLoadingNext,
-      nextQuestionError: clearNextQuestionError ? null : (nextQuestionError ?? this.nextQuestionError),
+      isCheckingAnswer: isCheckingAnswer ?? this.isCheckingAnswer,
+      isPracticeRetry: isPracticeRetry ?? this.isPracticeRetry,
+      nextQuestionError: clearNextQuestionError
+          ? null
+          : (nextQuestionError ?? this.nextQuestionError),
       userAnswers: userAnswers ?? this.userAnswers,
       isSubmitted: isSubmitted ?? this.isSubmitted,
       isSubmitting: isSubmitting ?? this.isSubmitting,

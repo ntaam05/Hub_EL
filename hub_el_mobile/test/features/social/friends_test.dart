@@ -210,6 +210,63 @@ void main() {
       expect(model.friendsCount, 28);
       expect(model.mutualFriendsCount, 5);
     });
+
+    test('ISS-17: Models parse real Backend /api/v1/friends* flat payloads accurately', () {
+      // 1. /api/v1/friends/requests & /requests/sent
+      final flatIncoming = FriendRequestModel.fromJson({
+        'id': 201,
+        'senderId': 'u_sender_1',
+        'name': 'Nguyễn Minh',
+        'avatar': 'https://cdn.example.com/minh.png',
+        'createdAt': '2026-11-29T08:00:00.000Z',
+      }, isIncoming: true);
+      expect(flatIncoming.userId, 'u_sender_1');
+      expect(flatIncoming.name, 'Nguyễn Minh');
+      expect(flatIncoming.image, 'https://cdn.example.com/minh.png');
+
+      final flatSent = FriendRequestModel.fromJson({
+        'id': 202,
+        'receiverId': 'u_receiver_2',
+        'name': 'Trần An',
+        'avatar': 'https://cdn.example.com/an.png',
+        'createdAt': '2026-11-29T09:00:00.000Z',
+      }, isIncoming: false);
+      expect(flatSent.userId, 'u_receiver_2');
+      expect(flatSent.name, 'Trần An');
+      expect(flatSent.image, 'https://cdn.example.com/an.png');
+
+      // 2. /api/v1/friends (uses avatar instead of image)
+      final backendFriend = FriendUserModel.fromJson({
+        'id': 'u_friend_1',
+        'name': 'Lê Thảo',
+        'username': 'lethao',
+        'avatar': 'https://cdn.example.com/thao.png',
+        'isOnline': true,
+        'level': 9,
+      });
+      expect(backendFriend.image, 'https://cdn.example.com/thao.png');
+      expect(backendFriend.isOnline, true);
+      expect(backendFriend.level, 9);
+
+      // 3. /api/v1/users/[id]/profile (displayAvatar, isActive, friends list)
+      final backendProfile = UserProfileModel.fromJson({
+        'id': 'u_other_1',
+        'name': 'Phạm Hùng',
+        'username': 'phamhung',
+        'displayAvatar': 'https://cdn.example.com/hung.png',
+        'isActive': true,
+        'isProfileHidden': false,
+        'friends': [
+          {'id': 'f1'},
+          {'id': 'f2'},
+          {'id': 'f3'},
+        ],
+        'friendshipStatus': 'NONE',
+      });
+      expect(backendProfile.image, 'https://cdn.example.com/hung.png');
+      expect(backendProfile.isOnline, true);
+      expect(backendProfile.friendsCount, 3);
+    });
   });
 
   group('2. FriendsCubit State Transitions & Action Tests', () {

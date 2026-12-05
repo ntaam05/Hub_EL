@@ -180,7 +180,10 @@ class WatchBloc extends Bloc<WatchEvent, WatchState> {
     final loaded = state as WatchLoaded;
 
     final secondsToSync = _accumulatedWatchSeconds;
-    if (secondsToSync <= 0 && !event.forceComplete) return;
+    final lastSyncedPosition = loaded.savedProgress?.lastWatched ?? 0;
+    final hasPositionChanged =
+        loaded.currentPosition > 0 && loaded.currentPosition != lastSyncedPosition;
+    if (secondsToSync <= 0 && !hasPositionChanged && !event.forceComplete) return;
 
     _accumulatedWatchSeconds = 0; // Reset bộ đếm tích lũy
 

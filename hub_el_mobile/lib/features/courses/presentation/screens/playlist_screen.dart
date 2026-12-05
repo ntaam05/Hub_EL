@@ -1,7 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
 import '../../../../core/constants/api_endpoints.dart';
-import '../../../../core/network/dio_client.dart';
+import '../../../../core/network/dio_client_provider.dart';
 import '../../../../core/theme/app_colors.dart';
 import '../../../../core/theme/app_spacing.dart';
 import '../../../../shared/widgets/lucian_widgets.dart';
@@ -77,7 +77,7 @@ class _PlaylistScreenState extends State<PlaylistScreen> {
       setState(() => _isLoading = true);
     }
     try {
-      final dioClient = DioClient();
+      final dioClient = resolveDioClient(context);
       final res = await dioClient.dio.get(
         ApiEndpoints.playlistItems,
         queryParameters: {'playlistId': _playlistId},
@@ -93,12 +93,14 @@ class _PlaylistScreenState extends State<PlaylistScreen> {
             .toList();
 
         final favorited = data['isFavorited'] == true;
-        final videoScore = data['videoScore'] is int
-            ? data['videoScore'] as int
-            : int.tryParse(data['videoScore']?.toString() ?? '0') ?? 0;
-        final summaryScore = data['summaryScore'] is int
-            ? data['summaryScore'] as int
-            : int.tryParse(data['summaryScore']?.toString() ?? '0') ?? 0;
+        final rawVideoScore = data['videoScore100'] ?? data['videoScore'];
+        final videoScore = rawVideoScore is num
+            ? rawVideoScore.round()
+            : int.tryParse(rawVideoScore?.toString() ?? '0') ?? 0;
+        final rawSummaryScore = data['summaryScore100'] ?? data['summaryScore'];
+        final summaryScore = rawSummaryScore is num
+            ? rawSummaryScore.round()
+            : int.tryParse(rawSummaryScore?.toString() ?? '0') ?? 0;
         final grade = (data['grade'] ?? _grade).toString();
         final title = (data['title'] ?? _title).toString();
         final channelTitle = (data['channelTitle'] ?? _channelTitle).toString();
@@ -146,7 +148,7 @@ class _PlaylistScreenState extends State<PlaylistScreen> {
   Future<void> _toggleSaveCourse() async {
     setState(() => _isToggling = true);
     try {
-      final dioClient = DioClient();
+      final dioClient = resolveDioClient(context);
       final res = await dioClient.dio.post(
         ApiEndpoints.courses,
         data: {
@@ -358,9 +360,9 @@ class _PlaylistScreenState extends State<PlaylistScreen> {
                 child: Row(
                   mainAxisAlignment: MainAxisAlignment.spaceAround,
                   children: [
-                    _buildScoreCol('Điểm Video', '$_videoScore/50', Colors.blueAccent),
+                    _buildScoreCol('Điểm Video', '$_videoScore/100', Colors.blueAccent),
                     Container(width: 1, height: 36, color: isDark ? Colors.white12 : Colors.grey.shade300),
-                    _buildScoreCol('Tổng kết', '$_summaryScore/50', Colors.purpleAccent),
+                    _buildScoreCol('Tổng kết', '$_summaryScore/100', Colors.purpleAccent),
                     Container(width: 1, height: 36, color: isDark ? Colors.white12 : Colors.grey.shade300),
                     _buildScoreCol('Xếp loại', _grade, Colors.amber),
                   ],

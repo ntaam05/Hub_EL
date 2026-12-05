@@ -259,6 +259,7 @@ void main() {
   themeCubit.loadTheme();
 
   runApp(HubElApp(
+    dioClient: dioClient,
     themeCubit: themeCubit,
     authBloc: authBloc,
     dashboardBloc: dashboardBloc,
@@ -291,6 +292,7 @@ void main() {
 }
 
 class HubElApp extends StatelessWidget {
+  final DioClient? dioClient;
   final AuthBloc authBloc;
   final DashboardBloc dashboardBloc;
   final SearchBloc searchBloc;
@@ -322,6 +324,7 @@ class HubElApp extends StatelessWidget {
 
   const HubElApp({
     super.key,
+    this.dioClient,
     required this.authBloc,
     required this.dashboardBloc,
     required this.searchBloc,
@@ -356,6 +359,8 @@ class HubElApp extends StatelessWidget {
   Widget build(BuildContext context) {
     return MultiRepositoryProvider(
       providers: [
+        if (dioClient != null)
+          RepositoryProvider<DioClient>.value(value: dioClient!),
         RepositoryProvider.value(value: checkVideoLinkUseCase),
         if (learningRepository != null)
           RepositoryProvider<ILearningRepository>.value(value: learningRepository!),

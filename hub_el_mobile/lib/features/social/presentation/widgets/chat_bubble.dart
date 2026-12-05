@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import 'package:google_fonts/google_fonts.dart';
 import 'package:intl/intl.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
+import '../../../../core/constants/app_environment.dart';
 import '../../../../core/utils/avatar_image_helper.dart';
 import '../../domain/entities/chat_message_entity.dart';
 
@@ -429,8 +430,9 @@ class ChatBubble extends StatelessWidget {
           );
         }
       } else {
+        final resolvedUrl = url.startsWith('/') ? '${AppConfig.baseUrl}$url' : url;
         imageWidget = Image.network(
-          url,
+          resolvedUrl,
           width: 220,
           fit: BoxFit.cover,
           errorBuilder: (_, _, _) => const Padding(

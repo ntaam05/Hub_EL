@@ -81,6 +81,27 @@ void main() {
       expect(map['bio'], 'Học tiếng Anh mỗi ngày');
       expect(map['interests'], ['Tiếng Anh', 'Công nghệ']);
     });
+
+    test('ISS-17: UserProfileModel.fromJson parses stringified interests & socialLinks from PATCH /settings/profile', () {
+      final patchResponse = {
+        'id': 'user-789',
+        'name': 'Minh Anh',
+        'fullName': 'Nguyễn Minh Anh',
+        'username': 'minhanh',
+        'bio': 'Updated bio',
+        'interests': '["IELTS", "Coding"]',
+        'socialLinks': '[{"platform":"github","url":"https://github.com/minhanh"}]',
+      };
+
+      final model = UserProfileModel.fromJson(patchResponse);
+
+      expect(model.id, 'user-789');
+      expect(model.displayName, 'Nguyễn Minh Anh');
+      expect(model.interests, ['IELTS', 'Coding']);
+      expect(model.socialLinks.length, 1);
+      expect(model.socialLinks.first['platform'], 'github');
+      expect(model.socialLinks.first['url'], 'https://github.com/minhanh');
+    });
   });
 }
 

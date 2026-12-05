@@ -325,6 +325,38 @@ void main() {
       expect(cubit.state.messages.first.wikiGiftInfo?.claimed, true);
       expect(cubit.state.successMessage, contains('Mở quà thành công'));
     });
+
+    test('Incoming socket message with existing ID updates message in place (gift claimed)', () async {
+      await cubit.initChat(currentUserId: 'my_id', partnerId: 'partner_1');
+
+      socketService.onMessageCallback?.call({
+        'id': 300,
+        'senderId': 'my_id',
+        'receiverId': 'partner_1',
+        'content': 'Đã gửi tặng Hộp Quà Wiki',
+        'messageType': 'WIKI_CARD',
+        'fileUrl': '{"id":10,"title":"Thẻ Rồng","rarity":"SSR","claimed":false}',
+        'isGiftCard': true,
+        'createdAt': DateTime.now().toIso8601String(),
+      });
+
+      expect(cubit.state.messages.length, 1);
+      expect(cubit.state.messages.first.wikiGiftInfo?.claimed, false);
+
+      socketService.onMessageCallback?.call({
+        'id': 300,
+        'senderId': 'my_id',
+        'receiverId': 'partner_1',
+        'content': 'Đã gửi tặng Hộp Quà Wiki',
+        'messageType': 'WIKI_CARD',
+        'fileUrl': '{"id":10,"title":"Thẻ Rồng","rarity":"SSR","claimed":true}',
+        'isGiftCard': true,
+        'createdAt': DateTime.now().toIso8601String(),
+      });
+
+      expect(cubit.state.messages.length, 1);
+      expect(cubit.state.messages.first.wikiGiftInfo?.claimed, true);
+    });
   });
 
   group('3. Chat UI Widget Tests', () {

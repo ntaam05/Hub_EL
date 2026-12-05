@@ -15,6 +15,7 @@ class GeneratedQuizView extends StatelessWidget {
   final int difficultyLevel;
   final Map<int, int> questionDifficulties;
   final bool isLoadingNext;
+  final bool isCheckingAnswer;
   final String? nextQuestionError;
   final Map<int, String> userAnswers;
   final bool isSubmitted;
@@ -33,6 +34,7 @@ class GeneratedQuizView extends StatelessWidget {
     this.difficultyLevel = 2,
     this.questionDifficulties = const {0: 2},
     this.isLoadingNext = false,
+    this.isCheckingAnswer = false,
     this.nextQuestionError,
     required this.userAnswers,
     this.isSubmitted = false,
@@ -301,7 +303,7 @@ class GeneratedQuizView extends StatelessWidget {
                           child: Opacity(
                             opacity: opacity,
                             child: InkWell(
-                              onTap: (showFeedback || isSubmitting || isLoadingNext)
+                              onTap: (showFeedback || isSubmitting || isLoadingNext || isCheckingAnswer)
                                   ? null
                                   : () {
                                       context.read<QuizBloc>().add(

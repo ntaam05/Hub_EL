@@ -13,14 +13,17 @@ class FriendUserModel extends FriendUserEntity {
   });
 
   factory FriendUserModel.fromJson(Map<String, dynamic> json) {
+    final rawStreak = json['streak'] ?? json['currentStreak'];
     return FriendUserModel(
       id: json['id']?.toString() ?? '',
       name: json['name']?.toString() ?? 'Người dùng',
       username: json['username']?.toString(),
-      image: json['image']?.toString(),
-      isOnline: json['isOnline'] == true,
+      image: json['displayAvatar']?.toString() ??
+          json['avatar']?.toString() ??
+          json['image']?.toString(),
+      isOnline: json['isOnline'] == true || json['isActive'] == true,
       level: (json['level'] is num) ? (json['level'] as num).toInt() : 1,
-      streak: (json['streak'] is num) ? (json['streak'] as num).toInt() : 0,
+      streak: (rawStreak is num) ? rawStreak.toInt() : 0,
       friendshipId: (json['friendshipId'] is num) ? (json['friendshipId'] as num).toInt() : null,
     );
   }

@@ -9,11 +9,13 @@ import 'quiz_state.dart';
 
 class QuizBloc extends Bloc<QuizEvent, QuizState> {
   final GenerateQuizUseCase generateQuizUseCase;
+  final AnswerQuizQuestionUseCase? answerQuizQuestionUseCase;
   final GenerateNextQuestionUseCase? generateNextQuestionUseCase;
   final SubmitQuizUseCase submitQuizUseCase;
 
   QuizBloc({
     required this.generateQuizUseCase,
+    this.answerQuizQuestionUseCase,
     this.generateNextQuestionUseCase,
     required this.submitQuizUseCase,
   }) : super(const QuizInitial()) {
@@ -39,13 +41,15 @@ class QuizBloc extends Bloc<QuizEvent, QuizState> {
     );
 
     if (result is ApiSuccess<QuizGeneratedEntity>) {
+      final initialDifficulty = result.data.difficultyLevel;
       emit(QuizLoaded(
+        sessionId: result.data.sessionId,
         videoId: event.videoId,
         questions: result.data.questions,
         totalCount: event.count,
         currentIndex: 0,
-        difficultyLevel: 2,
-        questionDifficulties: const {0: 2},
+        difficultyLevel: initialDifficulty,
+        questionDifficulties: {0: initialDifficulty},
         userAnswers: const {},
       ));
     } else if (result is ApiFailure<QuizGeneratedEntity>) {
@@ -53,21 +57,79 @@ class QuizBloc extends Bloc<QuizEvent, QuizState> {
     }
   }
 
-  void _onAnswerSelected(
+  Future<void> _onAnswerSelected(
     QuizAnswerSelected event,
     Emitter<QuizState> emit,
-  ) {
-    if (state is QuizLoaded) {
-      final current = state as QuizLoaded;
-      if (current.isSubmitted) return; // Không cho sửa đáp án khi đã nộp bài
-      if (current.userAnswers.containsKey(event.questionIndex)) return;
+  ) async {
+    if (state is! QuizLoaded) return;
+    final current = state as QuizLoaded;
+    if (current.isSubmitted || current.isCheckingAnswer) return;
+    if (current.userAnswers.containsKey(event.questionIndex)) return;
+    if (event.questionIndex < 0 || event.questionIndex >= current.questions.length) {
+      return;
+    }
 
+    // Khi làm lại bài (ôn tập cục bộ sau khi đã nộp), đáp án chuẩn đã được xác minh sẵn
+    if (current.isPracticeRetry) {
       final updatedAnswers = Map<int, String>.from(current.userAnswers);
       updatedAnswers[event.questionIndex] = event.option;
-
       emit(current.copyWith(
         userAnswers: updatedAnswers,
         clearNextQuestionError: true,
+      ));
+      return;
+    }
+
+    final targetQuestion = current.questions[event.questionIndex];
+    if (current.sessionId.isEmpty || targetQuestion.id.isEmpty) {
+      emit(current.copyWith(
+        nextQuestionError: 'Phiên làm bài không hợp lệ!',
+      ));
+      return;
+    }
+
+    emit(current.copyWith(
+      isCheckingAnswer: true,
+      clearNextQuestionError: true,
+    ));
+
+    final result = answerQuizQuestionUseCase != null
+        ? await answerQuizQuestionUseCase!(
+            sessionId: current.sessionId,
+            questionId: targetQuestion.id,
+            selectedOption: event.option,
+          )
+        : await generateQuizUseCase.repository.answerQuizQuestion(
+            sessionId: current.sessionId,
+            questionId: targetQuestion.id,
+            selectedOption: event.option,
+          );
+
+    if (state is! QuizLoaded) return;
+    final latest = state as QuizLoaded;
+
+    if (result is ApiSuccess<QuizAnswerFeedbackEntity>) {
+      final feedback = result.data;
+      final updatedQuestions = List<QuizQuestionEntity>.from(latest.questions);
+      updatedQuestions[event.questionIndex] =
+          updatedQuestions[event.questionIndex].copyWith(
+        correctAnswer: feedback.correctAnswer,
+        explanation: feedback.explanation,
+      );
+
+      final updatedAnswers = Map<int, String>.from(latest.userAnswers);
+      updatedAnswers[event.questionIndex] = event.option;
+
+      emit(latest.copyWith(
+        questions: updatedQuestions,
+        userAnswers: updatedAnswers,
+        isCheckingAnswer: false,
+        clearNextQuestionError: true,
+      ));
+    } else if (result is ApiFailure<QuizAnswerFeedbackEntity>) {
+      emit(latest.copyWith(
+        isCheckingAnswer: false,
+        nextQuestionError: result.message,
       ));
     }
   }
@@ -78,7 +140,9 @@ class QuizBloc extends Bloc<QuizEvent, QuizState> {
   ) async {
     if (state is! QuizLoaded) return;
     final current = state as QuizLoaded;
-    if (current.isLoadingNext || current.isSubmitted) return;
+    if (current.isLoadingNext || current.isCheckingAnswer || current.isSubmitted) {
+      return;
+    }
 
     final idx = current.currentIndex;
     final selected = current.userAnswers[idx];
@@ -93,37 +157,42 @@ class QuizBloc extends Bloc<QuizEvent, QuizState> {
       return;
     }
 
+    if (current.sessionId.isEmpty) {
+      emit(current.copyWith(
+        nextQuestionError: 'Phiên làm bài không hợp lệ!',
+      ));
+      return;
+    }
+
     final currentQuestion = current.questions[idx];
-    final isCorrect = selected.trim().toUpperCase() ==
-        currentQuestion.correctAnswer.trim().toUpperCase();
-    final currentDiff = current.questionDifficulties[idx] ?? current.difficultyLevel;
-    final nextLevel = isCorrect
-        ? (currentDiff + 1).clamp(1, 5)
-        : (currentDiff - 1).clamp(1, 5);
+    final isCorrect = currentQuestion.correctAnswer.isNotEmpty &&
+        selected.trim().toUpperCase() ==
+            currentQuestion.correctAnswer.trim().toUpperCase();
+    final currentDiff =
+        current.questionDifficulties[idx] ?? current.difficultyLevel;
+    final fallbackNextLevel =
+        isCorrect ? (currentDiff + 1).clamp(1, 5) : (currentDiff - 1).clamp(1, 5);
 
     emit(current.copyWith(isLoadingNext: true, clearNextQuestionError: true));
 
-    final prevTexts = current.questions.map((q) => q.questionText).toList();
     final result = generateNextQuestionUseCase != null
-        ? await generateNextQuestionUseCase!(
-            videoId: current.videoId,
-            difficultyLevel: nextLevel,
-            previousQuestions: prevTexts,
-          )
+        ? await generateNextQuestionUseCase!(sessionId: current.sessionId)
         : await generateQuizUseCase.repository.generateNextQuestion(
-            videoId: current.videoId,
-            difficultyLevel: nextLevel,
-            previousQuestions: prevTexts,
+            sessionId: current.sessionId,
           );
 
+    if (state is! QuizLoaded) return;
+    final latest = state as QuizLoaded;
+
     if (result is ApiSuccess<QuizQuestionEntity>) {
-      final updatedQuestions = List<QuizQuestionEntity>.from(current.questions)
+      final nextLevel = result.data.difficultyLevel ?? fallbackNextLevel;
+      final updatedQuestions = List<QuizQuestionEntity>.from(latest.questions)
         ..add(result.data);
       final nextIdx = updatedQuestions.length - 1;
-      final updatedDiffs = Map<int, int>.from(current.questionDifficulties);
+      final updatedDiffs = Map<int, int>.from(latest.questionDifficulties);
       updatedDiffs[nextIdx] = nextLevel;
 
-      emit(current.copyWith(
+      emit(latest.copyWith(
         questions: updatedQuestions,
         currentIndex: nextIdx,
         difficultyLevel: nextLevel,
@@ -132,7 +201,7 @@ class QuizBloc extends Bloc<QuizEvent, QuizState> {
         clearNextQuestionError: true,
       ));
     } else if (result is ApiFailure<QuizQuestionEntity>) {
-      emit(current.copyWith(
+      emit(latest.copyWith(
         isLoadingNext: false,
         nextQuestionError: result.message,
       ));
@@ -145,57 +214,77 @@ class QuizBloc extends Bloc<QuizEvent, QuizState> {
   ) async {
     if (state is! QuizLoaded) return;
     final current = state as QuizLoaded;
-    if (current.isSubmitted || current.isSubmitting) return;
+    if (current.isSubmitted || current.isSubmitting || current.isCheckingAnswer) {
+      return;
+    }
 
-    emit(current.copyWith(isSubmitting: true));
-
-    final correctCount = current.calculatedCorrectCount;
-    final total = current.questions.length;
-
-    final questionsPayload = current.questions
-        .map((q) => {
-              'questionText': q.questionText,
-              'optionA': q.optionA,
-              'optionB': q.optionB,
-              'optionC': q.optionC,
-              'optionD': q.optionD,
-              'correctAnswer': q.correctAnswer,
-              'explanation': q.explanation,
-            })
-        .toList();
-
-    final result = await submitQuizUseCase(
-      videoId: current.videoId,
-      videoTitle: event.videoTitle,
-      channelName: event.channelName,
-      score: correctCount,
-      correctCount: correctCount,
-      totalQuizzes: total,
-      questionsData: questionsPayload,
-    );
-
-    if (result is ApiSuccess<QuizResultEntity>) {
-      final quizResult = result.data;
-      emit(current.copyWith(
-        isSubmitting: false,
-        isSubmitted: true,
-        result: quizResult,
-        showRewardModal: (quizResult.earnedXP > 0 || quizResult.earnedCoins > 0),
-      ));
-    } else {
-      // Fallback chấm điểm cục bộ nếu mất kết nối server
-      final fallbackResult = QuizResultEntity(
+    // Ôn tập lại cục bộ sau khi đã nộp bài trước đó: không gọi lại /submit
+    if (current.isPracticeRetry) {
+      final correctCount = current.calculatedCorrectCount;
+      final practiceResult = QuizResultEntity(
         score: correctCount,
         correctCount: correctCount,
-        totalQuizzes: total,
+        totalQuizzes: current.questions.length,
         earnedXP: 0,
         earnedCoins: 0,
       );
       emit(current.copyWith(
         isSubmitting: false,
         isSubmitted: true,
-        result: fallbackResult,
+        result: practiceResult,
         showRewardModal: false,
+        clearNextQuestionError: true,
+      ));
+      return;
+    }
+
+    if (current.sessionId.isEmpty) {
+      emit(current.copyWith(
+        nextQuestionError: 'Phiên làm bài không hợp lệ để nộp bài!',
+      ));
+      return;
+    }
+
+    emit(current.copyWith(isSubmitting: true, clearNextQuestionError: true));
+
+    final result = await submitQuizUseCase(
+      sessionId: current.sessionId,
+      videoTitle: event.videoTitle,
+      channelName: event.channelName,
+    );
+
+    if (state is! QuizLoaded) return;
+    final latest = state as QuizLoaded;
+
+    if (result is ApiSuccess<QuizResultEntity>) {
+      final quizResult = result.data;
+      final verifiedMap = {
+        for (final v in quizResult.verifiedAnswers)
+          if (v.questionId.isNotEmpty) v.questionId: v,
+      };
+      final updatedQuestions = latest.questions.map((q) {
+        final v = verifiedMap[q.id];
+        return v != null
+            ? q.copyWith(
+                correctAnswer: v.correctAnswer,
+                explanation: v.explanation,
+              )
+            : q;
+      }).toList();
+
+      emit(latest.copyWith(
+        questions: updatedQuestions,
+        isSubmitting: false,
+        isSubmitted: true,
+        result: quizResult,
+        showRewardModal: (quizResult.earnedXP > 0 || quizResult.earnedCoins > 0),
+        clearNextQuestionError: true,
+      ));
+    } else if (result is ApiFailure<QuizResultEntity>) {
+      // Không bao giờ chuyển sang isSubmitted = true nếu server từ chối hoặc lỗi mạng
+      emit(latest.copyWith(
+        isSubmitting: false,
+        nextQuestionError: result.message,
       ));
     }
   }
@@ -221,6 +310,7 @@ class QuizBloc extends Bloc<QuizEvent, QuizState> {
         userAnswers: const {},
         isSubmitted: false,
         isSubmitting: false,
+        isPracticeRetry: true,
         showRewardModal: false,
         clearNextQuestionError: true,
       ));

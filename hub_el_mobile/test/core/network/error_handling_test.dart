@@ -151,5 +151,173 @@ void main() {
       expect(resEx.resourceType, equals('ENERGY'));
       expect(resEx.code, equals('INSUFFICIENT_ENERGY'));
     });
+
+    test('7. Xử lý Lỗi Nested Envelope { success: false, error: { code, message } }', () {
+      final nestedValidationErr = DioException(
+        requestOptions: RequestOptions(path: '/api/v1/videos/quiz/submit'),
+        response: Response(
+          requestOptions: RequestOptions(path: '/api/v1/videos/quiz/submit'),
+          statusCode: 400,
+          data: {
+            'success': false,
+            'error': {
+              'code': 'INCOMPLETE_ANSWERS',
+              'message': 'Chưa trả lời đủ tất cả câu hỏi (1/3)',
+            },
+          },
+        ),
+        type: DioExceptionType.badResponse,
+      );
+
+      final valEx = errorInterceptor.mapDioException(nestedValidationErr);
+      expect(valEx, isA<ValidationException>());
+      expect(valEx.code, equals('INCOMPLETE_ANSWERS'));
+      expect(valEx.message, equals('Chưa trả lời đủ tất cả câu hỏi (1/3)'));
+
+      final nestedEnergyErr = DioException(
+        requestOptions: RequestOptions(path: '/api/v1/videos/quiz/generate'),
+        response: Response(
+          requestOptions: RequestOptions(path: '/api/v1/videos/quiz/generate'),
+          statusCode: 400,
+          data: {
+            'success': false,
+            'error': {
+              'code': 'INSUFFICIENT_ENERGY',
+              'message': 'Bạn không đủ năng lượng!',
+            },
+          },
+        ),
+        type: DioExceptionType.badResponse,
+      );
+
+      final energyEx = errorInterceptor.mapDioException(nestedEnergyErr);
+      expect(energyEx, isA<InsufficientResourceException>());
+      expect(energyEx.code, equals('INSUFFICIENT_ENERGY'));
+      expect(energyEx.message, equals('Bạn không đủ năng lượng!'));
+    });
+
+    test('8. Xử lý HTTP 403 USER_BANNED với Nested Envelope không phụ thuộc substring', () async {
+      await tokenStorage.saveTokens(accessToken: 'banned_nested_token');
+
+      String? banReason;
+      final authInterceptor = AuthInterceptor(
+        tokenStorage: tokenStorage,
+        onUserBanned: (reason) => banReason = reason,
+      );
+
+      final responseData = {
+        'success': false,
+        'error': {
+          'code': 'USER_BANNED',
+          'message': 'Account suspended for policy violation',
+        },
+      };
+
+      final dioErr = DioException(
+        requestOptions: RequestOptions(path: '/api/v1/dashboard/stats'),
+        response: Response(
+          requestOptions: RequestOptions(path: '/api/v1/dashboard/stats'),
+          statusCode: 403,
+          data: responseData,
+        ),
+        type: DioExceptionType.badResponse,
+      );
+
+      final handler = _MockErrorInterceptorHandler();
+      await authInterceptor.onError(dioErr, handler);
+
+      expect(banReason, equals('Account suspended for policy violation'));
+      expect(await tokenStorage.hasAccessToken(), isFalse);
+
+      final mappedEx = errorInterceptor.mapDioException(dioErr);
+      expect(mappedEx, isA<ForbiddenException>());
+      expect(mappedEx.code, equals('USER_BANNED'));
+      expect(mappedEx.message, equals('Account suspended for policy violation'));
+    });
+
+    test('9. Xử lý HTTP 403 không phải USER_BANNED dù thông điệp chứa từ "khóa"', () async {
+      await tokenStorage.saveTokens(accessToken: 'valid_user_token');
+
+      String? banReason;
+      final authInterceptor = AuthInterceptor(
+        tokenStorage: tokenStorage,
+        onUserBanned: (reason) => banReason = reason,
+      );
+
+      final dioErr = DioException(
+        requestOptions: RequestOptions(path: '/api/v1/courses'),
+        response: Response(
+          requestOptions: RequestOptions(path: '/api/v1/courses'),
+          statusCode: 403,
+          data: {
+            'success': false,
+            'error': {
+              'code': 'PRO_REQUIRED',
+              'message': 'Khóa học này yêu cầu tài khoản PRO để truy cập.',
+            },
+          },
+        ),
+        type: DioExceptionType.badResponse,
+      );
+
+      final handler = _MockErrorInterceptorHandler();
+      await authInterceptor.onError(dioErr, handler);
+
+      expect(banReason, isNull);
+      expect(await tokenStorage.hasAccessToken(), isTrue);
+
+      final mappedEx = errorInterceptor.mapDioException(dioErr);
+      expect(mappedEx, isA<ForbiddenException>());
+      expect(mappedEx.code, equals('PRO_REQUIRED'));
+      expect(ErrorInterceptor.isExplicitBanMessage('Khóa học này yêu cầu PRO'), isFalse);
+      expect(ErrorInterceptor.isExplicitBanMessage('Tài khoản của bạn đã bị khóa bởi quản trị viên'), isTrue);
+    });
+
+    test('10. AuthInterceptor giữ nguyên phiên khi refresh token gặp lỗi mạng tạm thời', () async {
+      await tokenStorage.saveTokens(
+        accessToken: 'expired_access_token',
+        refreshToken: 'valid_refresh_token',
+      );
+
+      bool sessionExpiredCalled = false;
+      final authInterceptor = AuthInterceptor(
+        tokenStorage: tokenStorage,
+        onSessionExpired: () => sessionExpiredCalled = true,
+        refreshDioBuilder: () {
+          final dio = Dio();
+          dio.interceptors.add(
+            InterceptorsWrapper(
+              onRequest: (options, handler) {
+                handler.reject(
+                  DioException(
+                    requestOptions: options,
+                    type: DioExceptionType.connectionTimeout,
+                    message: 'Transient timeout',
+                  ),
+                );
+              },
+            ),
+          );
+          return dio;
+        },
+      );
+
+      final dioErr = DioException(
+        requestOptions: RequestOptions(path: '/api/v1/dashboard'),
+        response: Response(
+          requestOptions: RequestOptions(path: '/api/v1/dashboard'),
+          statusCode: 401,
+          data: {'success': false, 'error': 'Token expired'},
+        ),
+        type: DioExceptionType.badResponse,
+      );
+
+      final handler = _MockErrorInterceptorHandler();
+      await authInterceptor.onError(dioErr, handler);
+
+      expect(sessionExpiredCalled, isFalse);
+      expect(await tokenStorage.hasAccessToken(), isTrue);
+      expect(await tokenStorage.getRefreshToken(), equals('valid_refresh_token'));
+    });
   });
 }

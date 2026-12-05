@@ -19,7 +19,6 @@ abstract class ApiEndpoints {
   // ==========================================
   static const String dashboard = '/api/v1/dashboard';
   static const String dashboardStats = '/api/v1/dashboard';
-  static const String dashboardTasks = '/api/v1/dashboard/tasks';
   static String claimTaskReward(int taskId) => '/api/v1/dashboard/tasks/$taskId/claim';
 
   // ==========================================
@@ -30,10 +29,11 @@ abstract class ApiEndpoints {
   static const String videoCheck = '/api/v1/videos/check';
   static const String videoValidateLink = '/api/v1/videos/check';
   static const String videoGenerateQuiz = '/api/v1/videos/quiz/generate';
+  static const String videoAnswerQuiz = '/api/v1/videos/quiz/answer';
   static const String videoNextQuiz = '/api/v1/videos/quiz/next';
+  static const String videoQuizSession = '/api/v1/videos/quiz/session';
   static const String videoProgress = '/api/v1/videos/progress';
-  static const String videoProgressSync = '/api/v1/videos/progress/sync';
-  static const String videoProgressComplete = '/api/v1/videos/progress/complete';
+  static const String videoReport = '/api/v1/videos/report';
   static const String videoSubmitQuiz = '/api/v1/videos/quiz/submit';
   static const String quizHistory = '/api/v1/learning/quizzes/history';
   static const String courses = '/api/v1/courses';
@@ -86,7 +86,7 @@ abstract class ApiEndpoints {
   static const String chatClaimGift = '/api/v1/chat/claim-gift';
   static const String chatCards = '/api/v1/chat/cards';
   static const String socialChatHistory = '/api/v1/chat/history';
-  static const String uploadMessageAttachment = '/api/upload/message';
+  static const String uploadMessageAttachment = '/api/v1/chat/upload';
 
   // ==========================================
   // 6. STORE & MOMO PAYMENT GATEWAY
@@ -112,6 +112,10 @@ abstract class ApiEndpoints {
   static String vocabularyContext(int cardId, String word) =>
       '/api/v1/vocabulary/context?cardId=$cardId&word=${Uri.encodeComponent(word)}';
   static String vocabularyDetail(int id) => '/api/v1/vocabulary/$id';
+  static const String pronunciationMetadata = '/api/v1/vocabulary/pronunciation/metadata';
+  static const String pronunciationAssess = '/api/v1/vocabulary/pronunciation/assess';
+  static const String pronunciationReferenceAudio =
+      '/api/v1/vocabulary/pronunciation/reference-audio';
 
   // ==========================================
   // 9. PROFILE & USER SETTINGS

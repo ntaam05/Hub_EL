@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
 import '../../../../core/theme/app_colors.dart';
 import '../../../../core/theme/app_spacing.dart';
@@ -9,6 +10,7 @@ class VideoActionsRow extends StatefulWidget {
   final VoidCallback? onLikeToggle;
   final VoidCallback? onShareTap;
   final VoidCallback? onReportTap;
+  final Future<String?> Function(String reason)? onReportSubmit;
   final bool isLiked;
 
   const VideoActionsRow({
@@ -17,6 +19,7 @@ class VideoActionsRow extends StatefulWidget {
     this.onLikeToggle,
     this.onShareTap,
     this.onReportTap,
+    this.onReportSubmit,
     this.isLiked = false,
   });
 
@@ -43,17 +46,19 @@ class _VideoActionsRowState extends State<VideoActionsRow> {
 
   void _showReportDialog(BuildContext context) {
     final isDark = Theme.of(context).brightness == Brightness.dark;
+    final messenger = ScaffoldMessenger.of(context);
     final predefinedReasons = [
       'Chứa nội dung giải trí, chơi game',
       'Sai kiến thức, thông tin lệch lạc',
       'Nội dung phản cảm, độc hại',
     ];
     String? selectedReason;
+    bool isSubmitting = false;
 
     showDialog(
       context: context,
       builder: (ctx) => StatefulBuilder(
-        builder: (context, setDialogState) => AlertDialog(
+        builder: (dialogContext, setDialogState) => AlertDialog(
           backgroundColor: isDark ? AppColors.darkSurface : Colors.white,
           shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(24)),
           title: const Row(
@@ -116,18 +121,47 @@ class _VideoActionsRowState extends State<VideoActionsRow> {
                 foregroundColor: Colors.white,
                 shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
               ),
-              onPressed: selectedReason == null
+              onPressed: (selectedReason == null || isSubmitting)
                   ? null
-                  : () {
-                      Navigator.of(ctx).pop();
-                      ScaffoldMessenger.of(context).showSnackBar(
-                        const SnackBar(
-                          content: Text('Cảm ơn bạn! Báo cáo đã được gửi đến Ban Quản Trị xem xét.'),
-                          backgroundColor: Colors.orange,
-                        ),
-                      );
+                  : () async {
+                      final reason = selectedReason!;
+                      widget.onReportTap?.call();
+                      if (widget.onReportSubmit != null) {
+                        setDialogState(() => isSubmitting = true);
+                        final err = await widget.onReportSubmit!(reason);
+                        if (ctx.mounted) {
+                          if (err == null) {
+                            Navigator.of(ctx).pop();
+                          } else {
+                            setDialogState(() => isSubmitting = false);
+                          }
+                        }
+                        if (err == null) {
+                          messenger.showSnackBar(
+                            const SnackBar(
+                              content: Text('Cảm ơn bạn! Báo cáo đã được gửi đến Ban Quản Trị xem xét.'),
+                              backgroundColor: Colors.orange,
+                            ),
+                          );
+                        } else {
+                          messenger.showSnackBar(
+                            SnackBar(
+                              content: Text(err),
+                              backgroundColor: AppColors.error,
+                            ),
+                          );
+                        }
+                      } else {
+                        Navigator.of(ctx).pop();
+                        messenger.showSnackBar(
+                          const SnackBar(
+                            content: Text('Cảm ơn bạn! Báo cáo đã được gửi đến Ban Quản Trị xem xét.'),
+                            backgroundColor: Colors.orange,
+                          ),
+                        );
+                      }
                     },
-              child: const Text('Gửi Báo Cáo'),
+              child: Text(isSubmitting ? 'Đang gửi...' : 'Gửi Báo Cáo'),
             ),
           ],
         ),
@@ -199,6 +233,8 @@ class _VideoActionsRowState extends State<VideoActionsRow> {
             // Nút Chia Sẻ (Share2)
             InkWell(
               onTap: () {
+                Clipboard.setData(ClipboardData(text: widget.video.youtubeUrl));
+                widget.onShareTap?.call();
                 ScaffoldMessenger.of(context).showSnackBar(
                   SnackBar(
                     content: Text('Đã sao chép link video: ${widget.video.youtubeUrl}'),

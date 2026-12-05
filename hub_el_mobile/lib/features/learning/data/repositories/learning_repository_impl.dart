@@ -73,36 +73,37 @@ class LearningRepositoryImpl implements ILearningRepository {
   }
 
   @override
+  Future<ApiResult<QuizAnswerFeedbackEntity>> answerQuizQuestion({
+    required String sessionId,
+    required String questionId,
+    required String selectedOption,
+  }) {
+    return remoteDataSource.answerQuizQuestion(
+      sessionId: sessionId,
+      questionId: questionId,
+      selectedOption: selectedOption,
+    );
+  }
+
+  @override
   Future<ApiResult<QuizQuestionEntity>> generateNextQuestion({
-    required String videoId,
-    required int difficultyLevel,
-    List<String> previousQuestions = const [],
+    required String sessionId,
   }) {
     return remoteDataSource.generateNextQuestion(
-      videoId: videoId,
-      difficultyLevel: difficultyLevel,
-      previousQuestions: previousQuestions,
+      sessionId: sessionId,
     );
   }
 
   @override
   Future<ApiResult<QuizResultEntity>> submitQuiz({
-    required String videoId,
+    required String sessionId,
     String? videoTitle,
     String? channelName,
-    required int score,
-    required int correctCount,
-    required int totalQuizzes,
-    dynamic questionsData,
   }) {
     return remoteDataSource.submitQuiz(
-      videoId: videoId,
+      sessionId: sessionId,
       videoTitle: videoTitle,
       channelName: channelName,
-      score: score,
-      correctCount: correctCount,
-      totalQuizzes: totalQuizzes,
-      questionsData: questionsData,
     );
   }
 }

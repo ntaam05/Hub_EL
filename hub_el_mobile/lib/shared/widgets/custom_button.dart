@@ -73,7 +73,6 @@ class CustomButton extends StatelessWidget {
 
     // Xác định màu nền, viền và chữ theo ButtonVariant
     Color? backgroundColor;
-    Gradient? gradient;
     Color textColor = Colors.white;
     Border? border;
 
@@ -153,8 +152,7 @@ class CustomButton extends StatelessWidget {
         height: height,
         width: isFullWidth ? double.infinity : null,
         decoration: BoxDecoration(
-          color: gradient == null ? backgroundColor : null,
-          gradient: gradient,
+          color: backgroundColor,
           borderRadius: radius,
           border: border,
           boxShadow: (variant == ButtonVariant.pro && isEnabled)

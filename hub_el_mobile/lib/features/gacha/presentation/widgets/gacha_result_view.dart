@@ -90,6 +90,7 @@ class GachaResultView extends StatelessWidget {
                           rarity: card.rarity,
                           imageUrl: card.imageUrl,
                           wikiUrl: card.wikiUrl,
+                          contentText: card.contentText,
                           totalStars: card.totalStars,
                           awakenedStars: card.awakenedStars,
                         );

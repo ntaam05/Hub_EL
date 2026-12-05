@@ -97,6 +97,16 @@ class _MainShellScreenState extends State<MainShellScreen> with WidgetsBindingOb
   }
 
   @override
+  void didUpdateWidget(covariant MainShellScreen oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.user != widget.user) {
+      try {
+        context.read<StoreCubit>().syncBalanceFromUser(widget.user);
+      } catch (_) {}
+    }
+  }
+
+  @override
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
     super.dispose();

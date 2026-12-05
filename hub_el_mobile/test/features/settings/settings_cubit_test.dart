@@ -9,6 +9,9 @@ import 'package:hub_el_mobile/features/settings/presentation/cubit/settings_stat
 class MockSettingsRepository implements SettingsRepository {
   bool shouldFail = false;
   String errorMessage = 'Lỗi hệ thống';
+  String? lastOtpPurpose;
+  String? lastDeletePassword;
+  String? lastDeleteOtpCode;
 
   @override
   Future<ApiResult<SecurityInfoEntity>> getSecurityInfo() async {
@@ -19,7 +22,8 @@ class MockSettingsRepository implements SettingsRepository {
   }
 
   @override
-  Future<ApiResult<String>> sendOtp() async {
+  Future<ApiResult<String>> sendOtp({String? purpose}) async {
+    lastOtpPurpose = purpose;
     if (shouldFail) return ApiFailure(message: errorMessage);
     return const ApiSuccess('Đã gửi mã OTP thành công!');
   }
@@ -75,7 +79,9 @@ class MockSettingsRepository implements SettingsRepository {
   }
 
   @override
-  Future<ApiResult<String>> deleteAccount() async {
+  Future<ApiResult<String>> deleteAccount({String? password, String? otpCode}) async {
+    lastDeletePassword = password;
+    lastDeleteOtpCode = otpCode;
     if (shouldFail) return ApiFailure(message: errorMessage);
     return const ApiSuccess('Tài khoản đã được xóa vĩnh viễn.');
   }

@@ -41,9 +41,23 @@ class ProfileCubit extends Cubit<ProfileState> {
     final result = await updateProfileUseCase(request);
     return result.fold(
       onSuccess: (updatedProfile, message) {
+        final existing = state.profile;
+        final mergedProfile = existing == null
+            ? updatedProfile
+            : existing.copyWith(
+                id: updatedProfile.id.isNotEmpty ? updatedProfile.id : existing.id,
+                name: updatedProfile.name ?? existing.name,
+                fullName: updatedProfile.fullName ?? existing.fullName,
+                username: updatedProfile.username ?? existing.username,
+                email: updatedProfile.email.isNotEmpty ? updatedProfile.email : existing.email,
+                displayAvatar: updatedProfile.displayAvatar ?? existing.displayAvatar,
+                bio: updatedProfile.bio ?? existing.bio,
+                interests: updatedProfile.interests,
+                socialLinks: updatedProfile.socialLinks,
+              );
         emit(state.copyWith(
           status: ProfileStatus.success,
-          profile: updatedProfile,
+          profile: mergedProfile,
           message: message ?? 'Cập nhật hồ sơ thành công!',
           errorMessage: null,
         ));

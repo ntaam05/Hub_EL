@@ -27,10 +27,7 @@ abstract class IAuthRepository {
 
   /// Đăng nhập bằng Google
   Future<ApiResult<UserEntity>> googleSignIn({
-    required String email,
-    String? name,
-    String? image,
-    String? idToken,
+    required String idToken,
   });
 
   /// Đăng xuất khỏi hệ thống

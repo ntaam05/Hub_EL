@@ -182,30 +182,6 @@ class _NotificationSettingsScreenState extends State<NotificationSettingsScreen>
                         },
                         isDark: isDark,
                       ),
-                      const Divider(height: 1),
-                      _buildSwitchTile(
-                        icon: LucideIcons.bellRing,
-                        color: const Color(0xFF10B981),
-                        title: 'Nhắc nhở học tập hàng ngày',
-                        subtitle: 'Gợi ý ôn luyện từ vựng và xem video theo lịch',
-                        value: _localSettings.dailyReminder,
-                        onChanged: (val) {
-                          setState(() => _localSettings = _localSettings.copyWith(dailyReminder: val));
-                        },
-                        isDark: isDark,
-                      ),
-                      const Divider(height: 1),
-                      _buildSwitchTile(
-                        icon: LucideIcons.megaphone,
-                        color: Colors.pinkAccent,
-                        title: 'Thông báo sự kiện từ hệ thống',
-                        subtitle: 'Cập nhật tính năng mới, sự kiện gacha và ưu đãi VIP',
-                        value: _localSettings.systemAnnouncements,
-                        onChanged: (val) {
-                          setState(() => _localSettings = _localSettings.copyWith(systemAnnouncements: val));
-                        },
-                        isDark: isDark,
-                      ),
                     ],
                   ),
                 ],

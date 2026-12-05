@@ -7,6 +7,7 @@ import '../../domain/entities/vocabulary_entities.dart';
 import '../cubit/vocabulary_cubit.dart';
 import '../cubit/vocabulary_state.dart';
 import '../services/vocabulary_tts_service.dart';
+import '../widgets/pronunciation_trainer_sheet.dart';
 import '../widgets/vocabulary_card.dart';
 import '../widgets/vocabulary_context_modal.dart';
 import '../widgets/vocabulary_dashboard_header.dart';
@@ -55,6 +56,14 @@ class _VocabularyScreenState extends State<VocabularyScreen> {
       item: item,
       onSpeak: () => _onSpeak(item),
       onViewContext: () => _openContextModal(item),
+      onPracticePronunciation: () => _openPronunciationTrainer(item),
+    );
+  }
+
+  void _openPronunciationTrainer(VocabularyItemEntity item) {
+    PronunciationTrainerSheet.show(
+      context,
+      item: item,
     );
   }
 
@@ -289,6 +298,7 @@ class _VocabularyScreenState extends State<VocabularyScreen> {
                 onSpeak: () => _onSpeak(item),
                 onTapCard: () => _openDetailSheet(item),
                 onTapContext: () => _openContextModal(item),
+                onPracticePronunciation: () => _openPronunciationTrainer(item),
               ),
             );
           }),

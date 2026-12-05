@@ -18,7 +18,8 @@ class SettingsRepositoryImpl implements SettingsRepository {
   }
 
   @override
-  Future<ApiResult<String>> sendOtp() => remoteDataSource.sendOtp();
+  Future<ApiResult<String>> sendOtp({String? purpose}) =>
+      remoteDataSource.sendOtp(purpose: purpose);
 
   @override
   Future<ApiResult<String>> verifyOtp(String code) => remoteDataSource.verifyOtp(code);
@@ -62,7 +63,8 @@ class SettingsRepositoryImpl implements SettingsRepository {
       remoteDataSource.submitFeedback(content, category: category);
 
   @override
-  Future<ApiResult<String>> deleteAccount() => remoteDataSource.deleteAccount();
+  Future<ApiResult<String>> deleteAccount({String? password, String? otpCode}) =>
+      remoteDataSource.deleteAccount(password: password, otpCode: otpCode);
 
   @override
   Future<ApiResult<List<String>>> getInterestTags() => remoteDataSource.getInterestTags();

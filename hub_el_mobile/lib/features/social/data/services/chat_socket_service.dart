@@ -9,10 +9,61 @@ class ChatSocketService {
   final ITokenStorageService? tokenStorage;
   IO.Socket? _socket;
   String? _connectedUserId;
+  final Set<int> _joinedGroupIds = <int>{};
+  void Function(Map<String, dynamic> data)? _onReceiveMessageHandler;
+  void Function(Map<String, dynamic> data)? _onProfileUpdatedHandler;
+  void Function(Map<String, dynamic> data)? _onSessionKickedHandler;
 
   ChatSocketService({this.tokenStorage});
 
   bool get isConnected => _socket?.connected ?? false;
+
+  void _attachReceiveMessageListener() {
+    final socket = _socket;
+    final handler = _onReceiveMessageHandler;
+    if (socket == null || handler == null) return;
+    socket.off('receive_message');
+    socket.on('receive_message', (data) {
+      debugPrint('📥 [Socket.IO] Nhận tin nhắn mới realtime: $data');
+      if (data is Map<String, dynamic>) {
+        handler(data);
+      } else if (data is Map) {
+        handler(Map<String, dynamic>.from(data));
+      }
+    });
+  }
+
+  void _attachProfileUpdatedListener() {
+    final socket = _socket;
+    final handler = _onProfileUpdatedHandler;
+    if (socket == null || handler == null) return;
+    socket.off('profile_updated');
+    socket.on('profile_updated', (data) {
+      debugPrint('📥 [Socket.IO] Nhận cập nhật hồ sơ realtime');
+      if (data is Map<String, dynamic>) {
+        handler(data);
+      } else if (data is Map) {
+        handler(Map<String, dynamic>.from(data));
+      }
+    });
+  }
+
+  void _attachSessionKickedListener() {
+    final socket = _socket;
+    final handler = _onSessionKickedHandler;
+    if (socket == null || handler == null) return;
+    socket.off('session_kicked');
+    socket.on('session_kicked', (data) {
+      debugPrint('⚠️ [Socket.IO] Nhận thông báo đăng nhập nơi khác: $data');
+      if (data is Map<String, dynamic>) {
+        handler(data);
+      } else if (data is Map) {
+        handler(Map<String, dynamic>.from(data));
+      } else {
+        handler({});
+      }
+    });
+  }
 
   /// Kết nối tới máy chủ Socket.IO và tham gia phòng cá nhân
   Future<void> connect(String currentUserId, {String? token}) async {
@@ -45,8 +96,11 @@ class ChatSocketService {
 
     _socket!.onConnect((_) {
       debugPrint('🟢 [Socket.IO] Kết nối thành công! Socket ID: ${_socket!.id}');
-      // Tham gia phòng nhận tin nhắn của chính mình
+      // Tham gia phòng nhận tin nhắn của chính mình và các nhóm đã mở
       _socket!.emit('join_room', currentUserId);
+      for (final groupId in _joinedGroupIds) {
+        _socket!.emit('join_room', 'group_$groupId');
+      }
     });
 
     _socket!.onDisconnect((_) {
@@ -57,11 +111,16 @@ class ChatSocketService {
       debugPrint('⚠️ [Socket.IO] Lỗi kết nối: $err');
     });
 
+    _attachReceiveMessageListener();
+    _attachProfileUpdatedListener();
+    _attachSessionKickedListener();
+
     _socket!.connect();
   }
 
   /// Tham gia phòng nhóm
   void joinGroup(int groupId) {
+    _joinedGroupIds.add(groupId);
     if (_socket != null && _socket!.connected) {
       _socket!.emit('join_room', 'group_$groupId');
     }
@@ -85,43 +144,26 @@ class ChatSocketService {
 
   /// Đăng ký hàm lắng nghe tin nhắn mới nhận được từ Socket
   void onReceiveMessage(void Function(Map<String, dynamic> data) onMessage) {
+    _onReceiveMessageHandler = onMessage;
+    _attachReceiveMessageListener();
+  }
+
+  /// Hủy đăng ký lắng nghe tin nhắn khi rời màn hình chat
+  void offReceiveMessage() {
+    _onReceiveMessageHandler = null;
     _socket?.off('receive_message');
-    _socket?.on('receive_message', (data) {
-      debugPrint('📥 [Socket.IO] Nhận tin nhắn mới realtime: $data');
-      if (data is Map<String, dynamic>) {
-        onMessage(data);
-      } else if (data is Map) {
-        onMessage(Map<String, dynamic>.from(data));
-      }
-    });
   }
 
   /// Đăng ký hàm lắng nghe cập nhật hồ sơ / ảnh đại diện realtime
   void onProfileUpdated(void Function(Map<String, dynamic> data) onUpdated) {
-    _socket?.off('profile_updated');
-    _socket?.on('profile_updated', (data) {
-      debugPrint('📥 [Socket.IO] Nhận cập nhật hồ sơ realtime');
-      if (data is Map<String, dynamic>) {
-        onUpdated(data);
-      } else if (data is Map) {
-        onUpdated(Map<String, dynamic>.from(data));
-      }
-    });
+    _onProfileUpdatedHandler = onUpdated;
+    _attachProfileUpdatedListener();
   }
 
   /// Đăng ký hàm lắng nghe thông báo tài khoản bị đăng nhập ở nơi khác
   void onSessionKicked(void Function(Map<String, dynamic> data) onKicked) {
-    _socket?.off('session_kicked');
-    _socket?.on('session_kicked', (data) {
-      debugPrint('⚠️ [Socket.IO] Nhận thông báo đăng nhập nơi khác: $data');
-      if (data is Map<String, dynamic>) {
-        onKicked(data);
-      } else if (data is Map) {
-        onKicked(Map<String, dynamic>.from(data));
-      } else {
-        onKicked({});
-      }
-    });
+    _onSessionKickedHandler = onKicked;
+    _attachSessionKickedListener();
   }
 
   /// Ngắt kết nối socket
@@ -129,6 +171,10 @@ class ChatSocketService {
     _socket?.off('receive_message');
     _socket?.off('profile_updated');
     _socket?.off('session_kicked');
+    _onReceiveMessageHandler = null;
+    _onProfileUpdatedHandler = null;
+    _onSessionKickedHandler = null;
+    _joinedGroupIds.clear();
     _socket?.disconnect();
     _socket?.dispose();
     _socket = null;

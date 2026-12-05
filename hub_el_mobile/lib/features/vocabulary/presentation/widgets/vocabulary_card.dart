@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
 import '../../../../core/theme/app_colors.dart';
+import '../../data/models/pronunciation_models.dart';
 import '../../domain/entities/vocabulary_entities.dart';
 
 class VocabularyCard extends StatelessWidget {
@@ -8,6 +9,7 @@ class VocabularyCard extends StatelessWidget {
   final VoidCallback onSpeak;
   final VoidCallback onTapCard;
   final VoidCallback onTapContext;
+  final VoidCallback? onPracticePronunciation;
 
   const VocabularyCard({
     super.key,
@@ -15,6 +17,7 @@ class VocabularyCard extends StatelessWidget {
     required this.onSpeak,
     required this.onTapCard,
     required this.onTapContext,
+    this.onPracticePronunciation,
   });
 
   @override
@@ -190,58 +193,151 @@ class VocabularyCard extends StatelessWidget {
 
                 const SizedBox(height: 10),
 
-                // Hàng Footer: Thẻ Wiki nguồn + Badge Ngôn ngữ
+                // Hàng Footer: Thẻ Wiki nguồn + Nút luyện phát âm + Badge Ngôn ngữ
                 Row(
-                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
                   children: [
                     // Nút bấm mở Ngữ cảnh bài học
-                    InkWell(
-                      onTap: onTapContext,
-                      borderRadius: BorderRadius.circular(6),
-                      child: Padding(
-                        padding: const EdgeInsets.symmetric(vertical: 2, horizontal: 2),
-                        child: Row(
-                          mainAxisSize: MainAxisSize.min,
-                          children: [
-                            const Icon(
-                              LucideIcons.bookOpen,
-                              size: 13,
-                              color: Color(0xFF6366F1),
-                            ),
-                            const SizedBox(width: 5),
-                            ConstrainedBox(
-                              constraints: const BoxConstraints(maxWidth: 160),
-                              child: Text(
-                                item.cardTitle.toUpperCase(),
-                                maxLines: 1,
-                                overflow: TextOverflow.ellipsis,
-                                style: const TextStyle(
-                                  fontSize: 10,
-                                  fontWeight: FontWeight.w800,
-                                  letterSpacing: 0.5,
+                    Expanded(
+                      child: Align(
+                        alignment: Alignment.centerLeft,
+                        child: InkWell(
+                          onTap: onTapContext,
+                          borderRadius: BorderRadius.circular(6),
+                          child: Padding(
+                            padding: const EdgeInsets.symmetric(vertical: 2, horizontal: 2),
+                            child: Row(
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                const Icon(
+                                  LucideIcons.bookOpen,
+                                  size: 13,
                                   color: Color(0xFF6366F1),
                                 ),
-                              ),
+                                const SizedBox(width: 5),
+                                Flexible(
+                                  child: Text(
+                                    item.cardTitle.toUpperCase(),
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: const TextStyle(
+                                      fontSize: 10,
+                                      fontWeight: FontWeight.w800,
+                                      letterSpacing: 0.5,
+                                      color: Color(0xFF6366F1),
+                                    ),
+                                  ),
+                                ),
+                              ],
                             ),
-                          ],
+                          ),
                         ),
                       ),
                     ),
-                    // Badge ngôn ngữ
-                    Container(
-                      padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 3),
-                      decoration: BoxDecoration(
-                        color: isDark ? AppColors.darkSurface : Colors.grey.shade100,
-                        borderRadius: BorderRadius.circular(6),
-                      ),
-                      child: Text(
-                        item.displayLanguage,
-                        style: TextStyle(
-                          fontSize: 10,
-                          fontWeight: FontWeight.w700,
-                          color: isDark ? Colors.white54 : Colors.grey.shade600,
+                    const SizedBox(width: 8),
+                    // Nhóm nút bên phải: Luyện phát âm + Badge ngôn ngữ
+                    Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        if (onPracticePronunciation != null) ...[
+                          InkWell(
+                            onTap: onPracticePronunciation,
+                            borderRadius: BorderRadius.circular(8),
+                            child: Container(
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 8,
+                                vertical: 4,
+                              ),
+                              decoration: BoxDecoration(
+                                color: classifyVocabularyLanguageLocal(
+                                          item.language,
+                                          item.word,
+                                        ) ==
+                                        PronunciationLanguageSupportStatus
+                                            .supported
+                                    ? const Color(0xFF6366F1)
+                                        .withValues(alpha: isDark ? 0.22 : 0.1)
+                                    : (isDark
+                                        ? AppColors.darkSurface
+                                        : Colors.grey.shade100),
+                                borderRadius: BorderRadius.circular(8),
+                                border: Border.all(
+                                  color: classifyVocabularyLanguageLocal(
+                                            item.language,
+                                            item.word,
+                                          ) ==
+                                          PronunciationLanguageSupportStatus
+                                              .supported
+                                      ? const Color(0xFF6366F1)
+                                          .withValues(alpha: 0.35)
+                                      : (isDark
+                                          ? AppColors.darkBorder
+                                          : Colors.grey.shade300),
+                                ),
+                              ),
+                              child: Row(
+                                mainAxisSize: MainAxisSize.min,
+                                children: [
+                                  Icon(
+                                    LucideIcons.mic,
+                                    size: 12,
+                                    color: classifyVocabularyLanguageLocal(
+                                              item.language,
+                                              item.word,
+                                            ) ==
+                                            PronunciationLanguageSupportStatus
+                                                .supported
+                                        ? const Color(0xFF6366F1)
+                                        : (isDark
+                                            ? Colors.white60
+                                            : Colors.black54),
+                                  ),
+                                  const SizedBox(width: 4),
+                                  Text(
+                                    'Luyện phát âm',
+                                    style: TextStyle(
+                                      fontSize: 10,
+                                      fontWeight: FontWeight.w800,
+                                      color: classifyVocabularyLanguageLocal(
+                                                item.language,
+                                                item.word,
+                                              ) ==
+                                              PronunciationLanguageSupportStatus
+                                                  .supported
+                                          ? const Color(0xFF6366F1)
+                                          : (isDark
+                                              ? Colors.white60
+                                              : Colors.black54),
+                                    ),
+                                  ),
+                                ],
+                              ),
+                            ),
+                          ),
+                          const SizedBox(width: 6),
+                        ],
+                        Container(
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 7,
+                            vertical: 3,
+                          ),
+                          decoration: BoxDecoration(
+                            color: isDark
+                                ? AppColors.darkSurface
+                                : Colors.grey.shade100,
+                            borderRadius: BorderRadius.circular(6),
+                          ),
+                          child: Text(
+                            item.displayLanguage,
+                            style: TextStyle(
+                              fontSize: 10,
+                              fontWeight: FontWeight.w700,
+                              color: isDark
+                                  ? Colors.white54
+                                  : Colors.grey.shade600,
+                            ),
+                          ),
                         ),
-                      ),
+                      ],
                     ),
                   ],
                 ),

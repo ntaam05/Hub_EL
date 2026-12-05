@@ -94,17 +94,9 @@ class AuthRepositoryImpl implements IAuthRepository {
 
   @override
   Future<ApiResult<UserEntity>> googleSignIn({
-    required String email,
-    String? name,
-    String? image,
-    String? idToken,
+    required String idToken,
   }) async {
-    final result = await remoteDataSource.googleSignIn(
-      email: email,
-      name: name,
-      image: image,
-      idToken: idToken,
-    );
+    final result = await remoteDataSource.googleSignIn(idToken: idToken);
 
     return result.fold(
       onSuccess: (authModel, message) async {
@@ -127,7 +119,8 @@ class AuthRepositoryImpl implements IAuthRepository {
   @override
   Future<ApiResult<void>> logout() async {
     try {
-      await remoteDataSource.logout();
+      final refreshToken = await tokenStorage.getRefreshToken();
+      await remoteDataSource.logout(refreshToken: refreshToken);
     } catch (_) {
       // Bỏ qua lỗi mạng khi logout để luôn xóa token cục bộ
     } finally {

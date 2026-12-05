@@ -7,6 +7,8 @@ import '../../../../shared/widgets/error_state_widget.dart';
 import '../../../../shared/widgets/loading_widget.dart';
 import '../../../../shared/widgets/lucian_widgets.dart';
 import '../../../authentication/domain/entities/user_entity.dart';
+import '../../../authentication/presentation/bloc/auth_bloc.dart';
+import '../../../authentication/presentation/bloc/auth_event.dart';
 import '../../../learning/domain/entities/video_item_entity.dart';
 import '../../../learning/presentation/screens/watch_screen.dart';
 import '../bloc/dashboard_bloc.dart';
@@ -45,6 +47,9 @@ class _DashboardScreenState extends State<DashboardScreen> {
         BlocConsumer<DashboardBloc, DashboardState>(
           listener: (context, state) {
             if (state is DashboardRewardClaimed) {
+              try {
+                context.read<AuthBloc>().add(const AuthUserRefreshed());
+              } catch (_) {}
               ScaffoldMessenger.of(context).showSnackBar(
                 SnackBar(
                   content: Text(

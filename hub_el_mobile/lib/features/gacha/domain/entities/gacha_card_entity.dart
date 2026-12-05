@@ -6,6 +6,7 @@ class GachaCardEntity extends Equatable {
   final String rarity;
   final String? imageUrl;
   final String? wikiUrl;
+  final String? contentText;
   final int awakenedStars;
   final int totalStars;
   final bool isNew;
@@ -17,6 +18,7 @@ class GachaCardEntity extends Equatable {
     required this.rarity,
     this.imageUrl,
     this.wikiUrl,
+    this.contentText,
     this.awakenedStars = 0,
     this.totalStars = 1,
     this.isNew = false,
@@ -30,6 +32,7 @@ class GachaCardEntity extends Equatable {
         rarity,
         imageUrl,
         wikiUrl,
+        contentText,
         awakenedStars,
         totalStars,
         isNew,

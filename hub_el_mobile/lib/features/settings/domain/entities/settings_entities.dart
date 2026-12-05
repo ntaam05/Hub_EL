@@ -62,9 +62,6 @@ class PrivacySettingsEntity extends Equatable {
       'onlineScope': onlineScope,
       'publicProfile': publicProfile,
       'profileScope': profileScope,
-      'allowFriendRequests': allowFriendRequests,
-      'showInventory': showInventory,
-      'showRank': showRank,
     };
   }
 
@@ -135,10 +132,6 @@ class NotificationSettingsEntity extends Equatable {
       'friendReq': friendReq,
       'streak': streak,
       'wikiShare': wikiShare,
-      'dailyReminder': dailyReminder,
-      'streakWarning': streakWarning,
-      'friendActivities': friendActivities,
-      'systemAnnouncements': systemAnnouncements,
     };
   }
 

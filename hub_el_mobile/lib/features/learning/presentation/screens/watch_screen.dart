@@ -4,7 +4,8 @@ import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
 import 'package:youtube_player_flutter/youtube_player_flutter.dart';
 import '../../../../core/constants/api_endpoints.dart';
-import '../../../../core/network/dio_client.dart';
+import '../../../../core/network/dio_client_provider.dart';
+import '../../../../core/network/interceptors/error_interceptor.dart';
 import '../../../../core/theme/app_colors.dart';
 import '../../../../core/theme/app_spacing.dart';
 import '../../../../shared/widgets/loading_widget.dart';
@@ -38,28 +39,31 @@ class WatchScreen extends StatefulWidget {
 
 class _WatchScreenState extends State<WatchScreen> {
   late VideoItemEntity _currentVideo;
+  late final WatchBloc _watchBloc;
   YoutubePlayerController? _playerController;
   Timer? _heartbeatTimer;
   bool _isFavorited = false;
+  String? _lastSyncedQuizSessionId;
 
   @override
   void initState() {
     super.initState();
     _currentVideo = widget.video;
-    context.read<WatchBloc>().add(WatchInitRequested(_currentVideo));
+    _watchBloc = context.read<WatchBloc>();
+    _watchBloc.add(WatchInitRequested(_currentVideo));
     _checkFavoriteStatus();
 
     // Khởi tạo Heartbeat Sync định kỳ mỗi 15 giây (Part B)
     _heartbeatTimer = Timer.periodic(const Duration(seconds: 15), (_) {
       if (mounted) {
-        context.read<WatchBloc>().add(const WatchProgressSyncRequested());
+        _watchBloc.add(const WatchProgressSyncRequested());
       }
     });
   }
 
   Future<void> _checkFavoriteStatus() async {
     try {
-      final dioClient = DioClient();
+      final dioClient = resolveDioClient(context);
       final res = await dioClient.dio.get(ApiEndpoints.checkFavoriteVideo(_currentVideo.videoId));
       if (res.data != null && res.data['success'] == true) {
         if (mounted) {
@@ -73,7 +77,7 @@ class _WatchScreenState extends State<WatchScreen> {
 
   Future<void> _toggleFavorite() async {
     try {
-      final dioClient = DioClient();
+      final dioClient = resolveDioClient(context);
       final res = await dioClient.dio.post(
         ApiEndpoints.favoriteVideos,
         data: {
@@ -101,6 +105,28 @@ class _WatchScreenState extends State<WatchScreen> {
     } catch (_) {}
   }
 
+  Future<String?> _submitVideoReport(String reason) async {
+    try {
+      final dioClient = resolveDioClient(context);
+      final res = await dioClient.dio.post(
+        ApiEndpoints.videoReport,
+        data: {
+          'videoId': _currentVideo.videoId,
+          'title': _currentVideo.title,
+          'channelName': _currentVideo.channelTitle,
+          'reason': reason,
+        },
+      );
+      if (res.data != null && res.data['success'] == true) {
+        return null;
+      }
+      final extracted = ErrorInterceptor.extractApiError(res.data);
+      return extracted.message ?? 'Không thể gửi báo cáo video.';
+    } catch (e) {
+      return 'Không thể gửi báo cáo video: $e';
+    }
+  }
+
   void _switchVideo(VideoItemEntity newVideo) {
     // Lưu tiến độ video cũ trước khi chuyển
     context.read<WatchBloc>().add(const WatchProgressSyncRequested());
@@ -118,7 +144,7 @@ class _WatchScreenState extends State<WatchScreen> {
   void dispose() {
     _heartbeatTimer?.cancel();
     // Lưu tiến độ cuối cùng khi thoát màn hình
-    context.read<WatchBloc>().add(const WatchProgressSyncRequested());
+    _watchBloc.add(const WatchProgressSyncRequested());
     super.dispose();
   }
 
@@ -243,6 +269,7 @@ class _WatchScreenState extends State<WatchScreen> {
                   video: _currentVideo,
                   isLiked: _isFavorited,
                   onLikeToggle: _toggleFavorite,
+                  onReportSubmit: _submitVideoReport,
                 ),
                 AppSpacing.gapV20,
 
@@ -251,12 +278,30 @@ class _WatchScreenState extends State<WatchScreen> {
                   videoId: _currentVideo.videoId,
                 ),
                 BlocConsumer<QuizBloc, QuizState>(
-                  listenWhen: (previous, current) =>
-                      current is QuizLoaded &&
-                      current.showRewardModal &&
-                      (previous is! QuizLoaded || !previous.showRewardModal),
+                  listenWhen: (previous, current) {
+                    if (current is! QuizLoaded) return false;
+                    final rewardModalJustShown = current.showRewardModal &&
+                        (previous is! QuizLoaded || !previous.showRewardModal);
+                    final newSessionLoaded = current.sessionId.isNotEmpty &&
+                        (previous is! QuizLoaded || previous.sessionId != current.sessionId);
+                    final justSubmitted = current.isSubmitted &&
+                        (previous is! QuizLoaded || !previous.isSubmitted);
+                    return rewardModalJustShown || newSessionLoaded || justSubmitted;
+                  },
                   listener: (context, quizState) {
-                    if (quizState is QuizLoaded && quizState.showRewardModal && quizState.result != null) {
+                    if (quizState is! QuizLoaded) return;
+                    if (quizState.sessionId.isNotEmpty &&
+                        quizState.sessionId != _lastSyncedQuizSessionId) {
+                      _lastSyncedQuizSessionId = quizState.sessionId;
+                      try {
+                        context.read<AuthBloc>().add(const AuthUserRefreshed());
+                      } catch (_) {}
+                    } else if (quizState.isSubmitted || quizState.showRewardModal) {
+                      try {
+                        context.read<AuthBloc>().add(const AuthUserRefreshed());
+                      } catch (_) {}
+                    }
+                    if (quizState.showRewardModal && quizState.result != null) {
                       showDialog(
                         context: context,
                         barrierDismissible: false,
@@ -280,6 +325,7 @@ class _WatchScreenState extends State<WatchScreen> {
                         difficultyLevel: quizState.difficultyLevel,
                         questionDifficulties: quizState.questionDifficulties,
                         isLoadingNext: quizState.isLoadingNext,
+                        isCheckingAnswer: quizState.isCheckingAnswer,
                         nextQuestionError: quizState.nextQuestionError,
                         userAnswers: quizState.userAnswers,
                         isSubmitted: quizState.isSubmitted,
