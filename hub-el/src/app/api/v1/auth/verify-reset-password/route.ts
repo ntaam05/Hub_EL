@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
 import { resetPasswordAction } from "@/actions/auth/reset";
+import { enforceApiRateLimit } from "@/lib/rate-limit";
 
 export async function POST(req: Request) {
   try {
@@ -19,6 +20,10 @@ export async function POST(req: Request) {
       );
     }
 
+    const cleanEmail = String(email).trim().toLowerCase();
+    const rateLimited = await enforceApiRateLimit(req, "PASSWORD_RESET", cleanEmail);
+    if (rateLimited) return rateLimited;
+
     if (newPassword.length < 6) {
       return NextResponse.json(
         {
@@ -32,7 +37,7 @@ export async function POST(req: Request) {
       );
     }
 
-    const result = await resetPasswordAction(email.trim().toLowerCase(), code.trim(), newPassword);
+    const result = await resetPasswordAction(cleanEmail, code.trim(), newPassword);
 
     if (!result.success) {
       return NextResponse.json(

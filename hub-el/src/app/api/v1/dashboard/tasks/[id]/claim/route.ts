@@ -1,42 +1,15 @@
 import { NextResponse } from "next/server";
-import { verifyToken } from "@/lib/jwt";
-import { claimDailyTaskRewardAction } from "@/actions/user/learning";
+import { authenticateActiveApiRequest } from "@/lib/api-auth";
+import { claimDailyTaskRewardService } from "@/services/learning.service";
 
 export async function POST(
   req: Request,
   { params }: { params: Promise<{ id: string }> }
 ) {
   try {
-    const authHeader = req.headers.get("authorization");
-    if (!authHeader || !authHeader.startsWith("Bearer ")) {
-      return NextResponse.json(
-        {
-          success: false,
-          error: {
-            code: "UNAUTHORIZED",
-            message: "Thiếu Bearer Token trong Authorization Header!",
-          },
-        },
-        { status: 401 }
-      );
-    }
-
-    const token = authHeader.substring(7).trim();
-    let decoded: any;
-    try {
-      decoded = verifyToken(token);
-    } catch (err: any) {
-      return NextResponse.json(
-        {
-          success: false,
-          error: {
-            code: err.message === "TOKEN_EXPIRED" ? "TOKEN_EXPIRED" : "INVALID_TOKEN",
-            message: err.message === "TOKEN_EXPIRED" ? "Phiên đăng nhập đã hết hạn!" : "Token xác thực không hợp lệ!",
-          },
-        },
-        { status: 401 }
-      );
-    }
+    const auth = await authenticateActiveApiRequest(req);
+    if (auth.errorResponse) return auth.errorResponse;
+    const userId = auth.userId;
 
     const resolvedParams = await params;
     const progressId = Number(resolvedParams.id);
@@ -53,7 +26,7 @@ export async function POST(
       );
     }
 
-    const res = await claimDailyTaskRewardAction(decoded.id, progressId);
+    const res = await claimDailyTaskRewardService(userId, progressId);
     if (!res.success) {
       return NextResponse.json(
         {

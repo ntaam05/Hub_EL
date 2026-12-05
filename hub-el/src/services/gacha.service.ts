@@ -1,5 +1,8 @@
 import { prisma } from "@/lib/prisma";
-import { updateTaskProgressAction } from "@/actions/quests/progress";
+import { updateTaskProgressService as updateTaskProgressAction } from "@/services/video-actions.service";
+import { unlockAchievementCodesInTx } from "@/services/achievements.service";
+import { getVnTodayUtcDate } from "@/lib/vn-date";
+import { resolveWikiCardDescription } from "@/lib/wiki-card-description";
 
 // Chi phí và bản đồ quy đổi Bụi Sao theo tỷ lệ gốc của web
 export const GACHA_CONSTANTS = {
@@ -56,6 +59,7 @@ export interface GachaRollItemDTO {
     rarity: string;
     imageUrl: string | null;
     wikiUrl: string | null;
+    contentText: string | null;
     totalStars: number;
     awakenedStars: number;
   };
@@ -87,13 +91,13 @@ export function isFreeGachaAvailable(isPro: boolean, lastFreeDate: Date | null |
   if (!isPro) return false;
   if (!lastFreeDate) return true;
 
-  const now = new Date();
-  const last = new Date(lastFreeDate);
-  return (
-    now.getFullYear() !== last.getFullYear() ||
-    now.getMonth() !== last.getMonth() ||
-    now.getDate() !== last.getDate()
-  );
+  const todayVnUtc = getVnTodayUtcDate(new Date());
+  const lastVnUtc = getVnTodayUtcDate(new Date(lastFreeDate));
+  return todayVnUtc.getTime() !== lastVnUtc.getTime();
+}
+
+function isEffectivePro(isPro: boolean, premiumExpiresAt?: Date | null): boolean {
+  return Boolean(isPro && (!premiumExpiresAt || new Date(premiumExpiresAt) >= new Date()));
 }
 
 /**
@@ -115,6 +119,7 @@ export async function getGachaStatusService(userId: string): Promise<{
         pitySSR: true,
         pityUR: true,
         isPro: true,
+        premiumExpiresAt: true,
         lastFreeGachaDate: true,
       },
     });
@@ -123,7 +128,8 @@ export async function getGachaStatusService(userId: string): Promise<{
       return { success: false, message: "Không tìm thấy người dùng!" };
     }
 
-    const freePullAvailable = isFreeGachaAvailable(user.isPro, user.lastFreeGachaDate);
+    const effectivePro = isEffectivePro(user.isPro, user.premiumExpiresAt);
+    const freePullAvailable = isFreeGachaAvailable(effectivePro, user.lastFreeGachaDate);
 
     return {
       success: true,
@@ -133,7 +139,7 @@ export async function getGachaStatusService(userId: string): Promise<{
         pitySR: user.pitySR,
         pitySSR: user.pitySSR,
         pityUR: user.pityUR,
-        isPro: user.isPro,
+        isPro: effectivePro,
         isFreePullAvailable: freePullAvailable,
         lastFreeGachaDate: user.lastFreeGachaDate,
         rollCost: GACHA_CONSTANTS.ROLL_COST,
@@ -184,7 +190,8 @@ export async function rollGachaService(
         }
 
         // 2. Tính toán chi phí & lượt quay miễn phí PRO
-        const hasFreePull = isFreeGachaAvailable(user.isPro, user.lastFreeGachaDate);
+        const effectivePro = isEffectivePro(user.isPro, user.premiumExpiresAt);
+        const hasFreePull = isFreeGachaAvailable(effectivePro, user.lastFreeGachaDate);
         let coinsRequired = 0;
 
         if (hasFreePull) {
@@ -202,6 +209,30 @@ export async function rollGachaService(
           };
         }
 
+        // Atomic debit + row lock guard (chống double-spend & duplicate PRO free pull khi bắn request song song)
+        const debitGuard = await tx.user.updateMany({
+          where: {
+            id: userId,
+            ...(coinsRequired > 0 ? { freeCoins: { gte: coinsRequired } } : {}),
+            ...(hasFreePull ? { lastFreeGachaDate: user.lastFreeGachaDate } : {}),
+            pitySR: user.pitySR,
+            pitySSR: user.pitySSR,
+            pityUR: user.pityUR,
+          },
+          data: {
+            ...(coinsRequired > 0 ? { freeCoins: { decrement: coinsRequired } } : {}),
+            ...(hasFreePull ? { lastFreeGachaDate: new Date() } : {}),
+          },
+        });
+
+        if (debitGuard.count !== 1) {
+          return {
+            success: false,
+            code: "CONCURRENT_ROLL",
+            message: "Giao dịch quay Gacha đang được xử lý hoặc số dư vừa thay đổi, vui lòng thử lại!",
+          };
+        }
+
         // 3. Chuẩn bị chạy vòng lặp quay thẻ
         let runningPityUR = Number(user.pityUR || 0);
         let runningPitySSR = Number(user.pitySSR || 0);
@@ -214,6 +245,22 @@ export async function rollGachaService(
 
         // Theo dõi các thẻ được mở trong lần multi-roll này để tránh tạo trùng bản ghi UserInventory
         const newlyAcquiredInThisRoll = new Set<number>();
+        const vnDayStartUtc = getVnTodayUtcDate();
+        const existingGachaToday = await tx.userInventory.findFirst({
+          where: {
+            userId,
+            source: "GACHA",
+            acquiredAt: { gte: vnDayStartUtc },
+          },
+          select: { id: true },
+        });
+        const isFirstGachaPullToday = !existingGachaToday;
+        const existingStats = await tx.userStats.findUnique({
+          where: { userId },
+          select: { consecutiveDupes: true },
+        });
+        let runningDupeStreak = Math.max(0, Number(existingStats?.consecutiveDupes || 0));
+        const easterEggCodesToUnlock: string[] = [];
 
         for (let i = 0; i < count; i++) {
           const nextPityUR = runningPityUR + 1;
@@ -270,16 +317,30 @@ export async function rollGachaService(
           // Kiểm tra sở hữu trong database
           const existingInventory = await tx.userInventory.findUnique({
             where: { userId_cardId: { userId, cardId: finalCard.id } },
+            select: { id: true, currentStar: true },
           });
 
           const isDuplicate = existingInventory != null || newlyAcquiredInThisRoll.has(finalCard.id);
+
+          if (i === 0 && isFirstGachaPullToday && (finalCard.rarity === "MR" || finalCard.rarity === "LR")) {
+            easterEggCodesToUnlock.push("EGG_6");
+          }
+
+          if (isDuplicate) {
+            runningDupeStreak += 1;
+            if (runningDupeStreak >= 10) {
+              easterEggCodesToUnlock.push("EGG_7");
+            }
+          } else {
+            runningDupeStreak = 0;
+          }
 
           let stardustEarned = 0;
 
           if (isDuplicate) {
             // Thẻ trùng: quy đổi ra Bụi Sao (+20% nếu VIP PRO)
             let baseStardust = GACHA_CONSTANTS.STARDUST_MAP[finalCard.rarity] || 1;
-            if (user.isPro) {
+            if (effectivePro) {
               baseStardust = Math.floor(baseStardust * 1.2);
             }
             stardustEarned = baseStardust;
@@ -309,8 +370,9 @@ export async function rollGachaService(
               rarity: finalCard.rarity,
               imageUrl: finalCard.imageUrl,
               wikiUrl: finalCard.wikiUrl,
+              contentText: resolveWikiCardDescription(finalCard),
               totalStars: finalCard.totalStars,
-              awakenedStars: finalCard.awakenedStars,
+              awakenedStars: existingInventory?.currentStar ?? 0,
             },
             isNew: !isDuplicate,
             stardustEarned: stardustEarned,
@@ -336,9 +398,8 @@ export async function rollGachaService(
           }
         }
 
-        // 4. Cập nhật User trong transaction
+        // 4. Cập nhật Pity, Bụi sao và Thống kê User trong transaction (freeCoins & lastFreeGachaDate đã trừ nguyên tử ở bước debitGuard)
         const updateData: any = {
-          freeCoins: { decrement: coinsRequired },
           pitySR: runningPitySR,
           pitySSR: runningPitySSR,
           pityUR: runningPityUR,
@@ -347,10 +408,12 @@ export async function rollGachaService(
               create: {
                 totalGachaPulls: count,
                 totalCoinsSpent: coinsRequired,
+                consecutiveDupes: runningDupeStreak,
               },
               update: {
                 totalGachaPulls: { increment: count },
                 totalCoinsSpent: { increment: coinsRequired },
+                consecutiveDupes: runningDupeStreak,
               },
             },
           },
@@ -360,14 +423,14 @@ export async function rollGachaService(
           updateData.stardust = { increment: totalStardustGained };
         }
 
-        if (hasFreePull) {
-          updateData.lastFreeGachaDate = new Date();
-        }
-
         const updatedUser = await tx.user.update({
           where: { id: userId },
           data: updateData,
         });
+
+        if (easterEggCodesToUnlock.length > 0) {
+          await unlockAchievementCodesInTx(tx, userId, easterEggCodesToUnlock);
+        }
 
         return {
           success: true,
@@ -460,8 +523,9 @@ export async function getGachaExchangeService(userId: string): Promise<{
           rarity: c.rarity,
           imageUrl: c.imageUrl,
           wikiUrl: c.wikiUrl,
+          contentText: resolveWikiCardDescription(c),
           totalStars: c.totalStars,
-          awakenedStars: c.awakenedStars,
+          awakenedStars: 0,
           cost: GACHA_CONSTANTS.RARITY_COST[c.rarity] || 10,
         })),
         costs: GACHA_CONSTANTS.RARITY_COST,
@@ -549,10 +613,23 @@ export async function exchangeGachaCardService(
         };
       }
 
-      // 4. Trừ Bụi sao và thêm thẻ vào kho
-      const updatedUser = await tx.user.update({
-        where: { id: userId },
+      // 4. Trừ Bụi sao nguyên tử (có điều kiện stardust >= cost) và thêm thẻ vào kho
+      const debitGuard = await tx.user.updateMany({
+        where: { id: userId, stardust: { gte: cost } },
         data: { stardust: { decrement: cost } },
+      });
+
+      if (debitGuard.count !== 1) {
+        return {
+          success: false,
+          code: "INSUFFICIENT_STARDUST",
+          message: `Không đủ Bụi Sao hoặc giao dịch đang được xử lý! Cần ${cost} Bụi Sao.`,
+        };
+      }
+
+      const updatedUser = await tx.user.findUnique({
+        where: { id: userId },
+        select: { stardust: true },
       });
 
       await tx.userInventory.create({
@@ -575,16 +652,24 @@ export async function exchangeGachaCardService(
             rarity: targetCard.rarity,
             imageUrl: targetCard.imageUrl,
             wikiUrl: targetCard.wikiUrl,
+            contentText: resolveWikiCardDescription(targetCard),
             totalStars: targetCard.totalStars,
-            awakenedStars: targetCard.awakenedStars,
+            awakenedStars: 0,
           },
           cost,
-          remainingStardust: updatedUser.stardust,
+          remainingStardust: updatedUser?.stardust ?? Math.max(0, user.stardust - cost),
         },
         message: "Đổi thẻ thành công!",
       };
     }, { maxWait: 10000, timeout: 20000 });
   } catch (error: any) {
+    if (error?.code === "P2002") {
+      return {
+        success: false,
+        code: "ALREADY_OWNED",
+        message: "Bạn đã sở hữu thẻ bài này rồi!",
+      };
+    }
     console.error("Lỗi exchangeGachaCardService:", error);
     return {
       success: false,
@@ -650,8 +735,9 @@ export async function getGachaHistoryService(
             rarity: inv.card.rarity,
             imageUrl: inv.card.imageUrl,
             wikiUrl: inv.card.wikiUrl,
+            contentText: resolveWikiCardDescription(inv.card),
             totalStars: inv.card.totalStars,
-            awakenedStars: inv.card.awakenedStars,
+            awakenedStars: inv.currentStar,
           },
         })),
         pagination: {

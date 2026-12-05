@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
 import { sendResetPasswordCodeAction } from "@/actions/auth/reset";
+import { enforceApiRateLimit } from "@/lib/rate-limit";
 
 export async function POST(req: Request) {
   try {
@@ -19,7 +20,11 @@ export async function POST(req: Request) {
       );
     }
 
-    const result = await sendResetPasswordCodeAction(email.trim().toLowerCase());
+    const cleanEmail = String(email).trim().toLowerCase();
+    const rateLimited = await enforceApiRateLimit(req, "OTP_ISSUE", cleanEmail);
+    if (rateLimited) return rateLimited;
+
+    const result = await sendResetPasswordCodeAction(cleanEmail);
 
     if (!result.success) {
       return NextResponse.json(

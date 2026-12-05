@@ -1,9 +1,9 @@
 import { NextResponse } from "next/server";
-import { authenticateApiRequest } from "@/lib/api-auth";
+import { authenticateActiveApiRequest } from "@/lib/api-auth";
 import { getGroupMembersService, addMemberToGroupService } from "@/services/chat.service";
 
 export async function GET(req: Request, { params }: { params: Promise<{ id: string }> }) {
-  const auth = authenticateApiRequest(req);
+  const auth = await authenticateActiveApiRequest(req);
   if (auth.errorResponse) return auth.errorResponse;
 
   const { id } = await params;
@@ -17,7 +17,7 @@ export async function GET(req: Request, { params }: { params: Promise<{ id: stri
 }
 
 export async function POST(req: Request, { params }: { params: Promise<{ id: string }> }) {
-  const auth = authenticateApiRequest(req);
+  const auth = await authenticateActiveApiRequest(req);
   if (auth.errorResponse) return auth.errorResponse;
 
   const { id } = await params;

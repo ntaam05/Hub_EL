@@ -1,81 +1,52 @@
 import { NextResponse } from "next/server";
-import { verifyToken } from "@/lib/jwt";
-import { saveQuizAttemptAction } from "@/actions/quiz/attempt";
+import { authenticateActiveApiRequest } from "@/lib/api-auth";
+import { finalizeAndSubmitQuizSessionService } from "@/services/quiz.service";
 
-function extractUserId(req: Request): { userId: string | null; errorResponse: NextResponse | null } {
-  const authHeader = req.headers.get("authorization");
-  if (!authHeader || !authHeader.startsWith("Bearer ")) {
-    return {
-      userId: null,
-      errorResponse: NextResponse.json(
-        {
-          success: false,
-          error: {
-            code: "UNAUTHORIZED",
-            message: "Thiếu Bearer Token trong Authorization Header!",
-          },
-        },
-        { status: 401 }
-      ),
-    };
-  }
-
-  const token = authHeader.substring(7).trim();
-  try {
-    const decoded: any = verifyToken(token);
-    return { userId: decoded.id, errorResponse: null };
-  } catch (err: any) {
-    return {
-      userId: null,
-      errorResponse: NextResponse.json(
-        {
-          success: false,
-          error: {
-            code: err.message === "TOKEN_EXPIRED" ? "TOKEN_EXPIRED" : "INVALID_TOKEN",
-            message: err.message === "TOKEN_EXPIRED" ? "Phiên đăng nhập đã hết hạn!" : "Token xác thực không hợp lệ!",
-          },
-        },
-        { status: 401 }
-      ),
-    };
+function statusForErrorCode(code?: string): number {
+  switch (code) {
+    case "UNAUTHORIZED":
+      return 401;
+    case "FORBIDDEN":
+      return 403;
+    case "NOT_FOUND":
+      return 404;
+    case "CONCURRENT_CONFLICT":
+      return 409;
+    case "SERVER_ERROR":
+      return 500;
+    default:
+      return 400;
   }
 }
 
 // POST /api/v1/videos/quiz/submit
 export async function POST(req: Request) {
   try {
-    const { userId, errorResponse } = extractUserId(req);
-    if (errorResponse) return errorResponse;
+    const auth = await authenticateActiveApiRequest(req);
+    if (auth.errorResponse) return auth.errorResponse;
 
     const body = await req.json();
-    const { videoId, videoTitle, channelName, score, correctCount, totalQuizzes, questionsData } = body;
+    const { sessionId, videoTitle, channelName, answers } = body ?? {};
 
-    if (!videoId || typeof videoId !== "string") {
+    if (!sessionId || typeof sessionId !== "string") {
       return NextResponse.json(
         {
           success: false,
           error: {
-            code: "MISSING_VIDEO_ID",
-            message: "Thiếu trường videoId trong request body!",
+            code: "MISSING_SESSION_ID",
+            message: "Thiếu trường sessionId trong request body!",
           },
         },
         { status: 400 }
       );
     }
 
-    const numericScore = typeof score === "number" ? score : 0;
-    const numericCorrect = typeof correctCount === "number" ? correctCount : numericScore;
-    const numericTotal = typeof totalQuizzes === "number" ? totalQuizzes : 0;
-
-    const result = await saveQuizAttemptAction({
-      userId: userId!,
-      videoId,
-      videoTitle: videoTitle || "Video Bài Giảng",
-      channelName: channelName || "Kênh Ẩn Danh",
-      score: numericScore,
-      correctCount: numericCorrect,
-      totalQuizzes: numericTotal,
-      questionsData,
+    const result = await finalizeAndSubmitQuizSessionService({
+      userId: auth.userId,
+      sessionId,
+      videoTitle: typeof videoTitle === "string" ? videoTitle : undefined,
+      channelName: typeof channelName === "string" ? channelName : undefined,
+      answers,
     });
 
     if (!result.success) {
@@ -83,36 +54,31 @@ export async function POST(req: Request) {
         {
           success: false,
           error: {
-            code: "SAVE_QUIZ_FAILED",
-            message: result.error || "Lỗi khi lưu kết quả bài thi vào cơ sở dữ liệu.",
+            code: result.code || "SUBMIT_QUIZ_FAILED",
+            message: result.error || "Lỗi khi nộp bài quiz.",
+            ...(result.answeredCount !== undefined ? { answeredCount: result.answeredCount } : {}),
+            ...(result.totalQuestions !== undefined ? { totalQuestions: result.totalQuestions } : {}),
           },
         },
-        { status: 500 }
+        { status: statusForErrorCode(result.code) }
       );
     }
 
     return NextResponse.json({
       success: true,
-      data: {
-        earnedXP: result.earnedXP || 0,
-        earnedCoins: result.earnedCoins || 0,
-        score: numericScore,
-        correctCount: numericCorrect,
-        totalQuizzes: numericTotal,
-      },
+      data: result.data,
     });
-  } catch (error: any) {
+  } catch (error: unknown) {
     console.error("POST /api/v1/videos/quiz/submit Error:", error);
     return NextResponse.json(
       {
         success: false,
         error: {
           code: "SERVER_ERROR",
-          message: error.message || "Lỗi hệ thống khi xử lý nộp bài quiz.",
+          message: error instanceof Error ? error.message : "Lỗi hệ thống khi xử lý nộp bài quiz.",
         },
       },
       { status: 500 }
     );
   }
 }
-

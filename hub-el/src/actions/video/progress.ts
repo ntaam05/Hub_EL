@@ -1,27 +1,13 @@
 "use server";
 
-import { prisma } from "@/lib/prisma";
+import { auth } from "@/lib/auth";
+import { syncStudyTimeService } from "@/services/stats.service";
 
-export async function syncStudyTimeAction(userId: string, secondsWatched: number) {
-  try {
-    if (!userId || secondsWatched <= 0) return { success: false };
-
-    // Cập nhật hoặc tạo mới thông kê tổng thời gian học (cộng dồn số giây)
-    await prisma.user.update({
-      where: { id: userId },
-      data: {
-        stats: {
-          upsert: {
-            update: { totalStudySeconds: { increment: secondsWatched } },
-            create: { totalStudySeconds: secondsWatched }
-          }
-        }
-      }
-    });
-
-    return { success: true };
-  } catch (error) {
-    console.error("Lỗi đồng bộ thời gian học:", error);
-    return { success: false };
+export async function syncStudyTimeAction(secondsWatched: number) {
+  const session = await auth();
+  if (!session?.user?.id) {
+    return { success: false, message: "Chưa đăng nhập" };
   }
+
+  return syncStudyTimeService(session.user.id, secondsWatched);
 }

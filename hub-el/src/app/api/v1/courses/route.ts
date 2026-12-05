@@ -1,25 +1,25 @@
 import { NextResponse } from "next/server";
-import { authenticateApiRequest } from "@/lib/api-auth";
-import { getCoursesDataAction, getPlaylistProgressAction } from "@/actions/user/learning";
-import { toggleFavoritePlaylistAction } from "@/actions/user/favorites";
+import { authenticateActiveApiRequest } from "@/lib/api-auth";
+import { getCoursesDataService, getPlaylistProgressService } from "@/services/learning.service";
+import { toggleFavoritePlaylistService } from "@/services/video-actions.service";
 
 export async function GET(req: Request) {
   try {
-    const auth = authenticateApiRequest(req);
+    const auth = await authenticateActiveApiRequest(req);
     if (auth.errorResponse) return auth.errorResponse;
 
     const url = new URL(req.url);
     const playlistId = url.searchParams.get("playlistId");
 
     if (playlistId) {
-      const res = await getPlaylistProgressAction(auth.userId, playlistId);
+      const res = await getPlaylistProgressService(auth.userId, playlistId);
       if (!res.success) {
         return NextResponse.json({ success: false, error: res.error }, { status: 400 });
       }
       return NextResponse.json({ success: true, data: res.data });
     }
 
-    const res = await getCoursesDataAction(auth.userId);
+    const res = await getCoursesDataService(auth.userId);
     if (!res.success) {
       return NextResponse.json(
         { success: false, error: res.error || "Không thể tải danh sách khóa học." },
@@ -42,7 +42,7 @@ export async function GET(req: Request) {
 
 export async function POST(req: Request) {
   try {
-    const auth = authenticateApiRequest(req);
+    const auth = await authenticateActiveApiRequest(req);
     if (auth.errorResponse) return auth.errorResponse;
 
     const body = await req.json();
@@ -55,7 +55,7 @@ export async function POST(req: Request) {
       );
     }
 
-    const res = await toggleFavoritePlaylistAction({
+    const res = await toggleFavoritePlaylistService({
       userId: auth.userId,
       playlistId,
       title: title || "Khóa học Playlist",

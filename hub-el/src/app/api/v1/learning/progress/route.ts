@@ -1,52 +1,13 @@
 import { NextResponse } from "next/server";
-import { verifyToken } from "@/lib/jwt";
+import { authenticateActiveApiRequest as extractUserId } from "@/lib/api-auth";
 import { prisma } from "@/lib/prisma";
-import { syncStudyTimeAction } from "@/actions/stats";
-import { markVideoCompletedAction } from "@/actions/user/learning";
-
-function extractUserId(req: Request): { userId: string | null; errorResponse: NextResponse | null } {
-  const authHeader = req.headers.get("authorization");
-  if (!authHeader || !authHeader.startsWith("Bearer ")) {
-    return {
-      userId: null,
-      errorResponse: NextResponse.json(
-        {
-          success: false,
-          error: {
-            code: "UNAUTHORIZED",
-            message: "Thiếu Bearer Token trong Authorization Header!",
-          },
-        },
-        { status: 401 }
-      ),
-    };
-  }
-
-  const token = authHeader.substring(7).trim();
-  try {
-    const decoded: any = verifyToken(token);
-    return { userId: decoded.id, errorResponse: null };
-  } catch (err: any) {
-    return {
-      userId: null,
-      errorResponse: NextResponse.json(
-        {
-          success: false,
-          error: {
-            code: err.message === "TOKEN_EXPIRED" ? "TOKEN_EXPIRED" : "INVALID_TOKEN",
-            message: err.message === "TOKEN_EXPIRED" ? "Phiên đăng nhập đã hết hạn!" : "Token xác thực không hợp lệ!",
-          },
-        },
-        { status: 401 }
-      ),
-    };
-  }
-}
+import { syncStudyTimeService } from "@/services/stats.service";
+import { markVideoCompletedService } from "@/services/learning.service";
 
 // GET /api/v1/learning/progress?videoId=xxx
 export async function GET(req: Request) {
   try {
-    const { userId, errorResponse } = extractUserId(req);
+    const { userId, errorResponse } = await extractUserId(req);
     if (errorResponse) return errorResponse;
 
     const { searchParams } = new URL(req.url);
@@ -118,7 +79,7 @@ export async function GET(req: Request) {
 // POST /api/v1/learning/progress
 export async function POST(req: Request) {
   try {
-    const { userId, errorResponse } = extractUserId(req);
+    const { userId, errorResponse } = await extractUserId(req);
     if (errorResponse) return errorResponse;
 
     const body = await req.json();
@@ -139,7 +100,7 @@ export async function POST(req: Request) {
 
     // 1. Đồng bộ thời gian học & vị trí xem dở
     if (seconds > 0 || lastWatchedSeconds > 0) {
-      await syncStudyTimeAction(
+      await syncStudyTimeService(
         userId!,
         seconds,
         videoId,
@@ -152,7 +113,7 @@ export async function POST(req: Request) {
     let xpDelta = 0;
     let coinsDelta = 0;
     if (markCompleted) {
-      const completeRes: any = await markVideoCompletedAction(userId!, videoId);
+      const completeRes: any = await markVideoCompletedService(userId!, videoId);
       if (completeRes?.success) {
         xpDelta = completeRes.xpDelta || 0;
         coinsDelta = completeRes.coinsDelta || 0;

@@ -1,8 +1,18 @@
 // src/services/settings.service.ts
 import { prisma } from "@/lib/prisma";
+import { resolveDisplayAvatar } from "@/lib/avatar";
+import { revokeAllUserJwtTokens } from "@/lib/jwt-revocation";
 import bcrypt from "bcryptjs";
-import nodemailer from "nodemailer";
-import crypto from "crypto";
+import {
+  clearOtpFailedAttempts,
+  consumeVerifiedOtpInTx,
+  getOtpStorageConfig,
+  issueOtpService,
+  normalizeEmail,
+  SECURITY_MIN_PASSWORD_LENGTH,
+  verifyOtpService,
+  type OtpStorageRecord,
+} from "@/services/otp.service";
 
 export async function getUserSettingsProfileService(userId: string) {
   try {
@@ -64,7 +74,11 @@ export async function getUserSettingsProfileService(userId: string) {
     };
     try {
       if (user.notificationSettings) {
-        parsedNotifs = { ...parsedNotifs, ...JSON.parse(user.notificationSettings) };
+        const parsed = parseJsonObjectSafe(user.notificationSettings);
+        if (typeof parsed.streak !== "boolean" && typeof parsed.tasks === "boolean") {
+          parsed.streak = parsed.tasks;
+        }
+        parsedNotifs = { ...parsedNotifs, ...parsed };
       }
     } catch (_) {}
 
@@ -76,7 +90,7 @@ export async function getUserSettingsProfileService(userId: string) {
         fullName: user.fullName || user.name || "",
         username: user.username || "",
         email: user.email,
-        displayAvatar: user.image || user.avatar || null,
+        displayAvatar: resolveDisplayAvatar(user),
         bio: user.bio || "",
         interests: Array.from(new Set(parsedInterests)),
         socialLinks: parsedSocialLinks,
@@ -264,16 +278,18 @@ export async function getSecurityInfoService(userId: string) {
   }
 }
 
-// In-memory anti-brute-force tracker for OTP verification attempts (max 5 failed attempts per email)
-const failedOtpAttempts = new Map<string, { count: number; lockedUntil?: number }>();
+export type SecurityOtpPurpose = "security" | "delete_account";
 
-export async function sendSecurityOtpService(email: string) {
+export async function sendSecurityOtpService(
+  email: string,
+  purpose: SecurityOtpPurpose = "security"
+) {
   try {
     if (!email || !email.trim()) {
       return { success: false, error: "Email không được để trống." };
     }
 
-    const cleanEmail = email.trim().toLowerCase();
+    const cleanEmail = normalizeEmail(email);
     const user = await prisma.user.findUnique({
       where: { email: cleanEmail },
     });
@@ -282,70 +298,27 @@ export async function sendSecurityOtpService(email: string) {
       return { success: false, error: "Không tìm thấy tài khoản với email này." };
     }
 
-    // Rate-limiting: Không gửi mã liên tục trong vòng 60 giây
-    const recentCode = await prisma.verificationCode.findFirst({
-      where: {
-        email: user.email,
-        createdAt: { gte: new Date(Date.now() - 60 * 1000) },
-      },
-      orderBy: { createdAt: "desc" },
+    const otpRes = await issueOtpService({
+      email: cleanEmail,
+      purpose,
+      ttlMs: 5 * 60 * 1000,
+      recipientEmail: user.email,
+      existingEmail: user.email,
+      subject: "Mã Xác Thực Tài Khoản Hub-EL",
+      htmlBuilder: (code) => `
+        <div style="font-family: Arial, sans-serif; padding: 20px; max-width: 500px; margin: auto; border: 1px solid #e2e8f0; borderRadius: 12px;">
+          <h2 style="color: #2563eb; text-align: center;">Yêu cầu xác thực tài khoản Hub-EL</h2>
+          <p>Mã xác thực (OTP) của bạn là:</p>
+          <div style="font-size: 32px; font-weight: bold; letter-spacing: 6px; text-align: center; color: #1e40af; background: #eff6ff; padding: 14px; border-radius: 8px;">
+            ${code}
+          </div>
+          <p style="color: #64748b; font-size: 13px; margin-top: 15px;">Mã này sẽ hết hạn sau <strong>5 phút</strong>. Vui lòng tuyệt đối không chia sẻ mã này cho bất kỳ ai.</p>
+        </div>
+      `,
     });
 
-    if (recentCode) {
-      return {
-        success: false,
-        error: "Vui lòng đợi 60 giây trước khi yêu cầu mã xác thực mới.",
-      };
-    }
-
-    // Invalidate old OTP codes before generating a new one
-    await prisma.verificationCode.deleteMany({
-      where: { email: user.email },
-    });
-    failedOtpAttempts.delete(user.email);
-
-    const code = Math.floor(100000 + Math.random() * 900000).toString();
-    const expiresAt = new Date(Date.now() + 5 * 60 * 1000); // 5 phút
-
-    await prisma.verificationCode.create({
-      data: { email: user.email, code, expiresAt },
-    });
-
-    if (
-      process.env.EMAIL_USER &&
-      process.env.EMAIL_PASS &&
-      process.env.NODE_ENV !== "test"
-    ) {
-      try {
-        const transporter = nodemailer.createTransport({
-          service: "gmail",
-          auth: {
-            user: process.env.EMAIL_USER,
-            pass: process.env.EMAIL_PASS,
-          },
-          connectionTimeout: 5000,
-          greetingTimeout: 5000,
-          socketTimeout: 5000,
-        });
-
-        await transporter.sendMail({
-          from: `"Hệ thống Hub-EL" <${process.env.EMAIL_USER}>`,
-          to: user.email,
-          subject: "Mã Xác Thực Tài Khoản Hub-EL",
-          html: `
-            <div style="font-family: Arial, sans-serif; padding: 20px; max-width: 500px; margin: auto; border: 1px solid #e2e8f0; borderRadius: 12px;">
-              <h2 style="color: #2563eb; text-align: center;">Yêu cầu xác thực tài khoản Hub-EL</h2>
-              <p>Mã xác thực (OTP) của bạn là:</p>
-              <div style="font-size: 32px; font-weight: bold; letter-spacing: 6px; text-align: center; color: #1e40af; background: #eff6ff; padding: 14px; border-radius: 8px;">
-                ${code}
-              </div>
-              <p style="color: #64748b; font-size: 13px; margin-top: 15px;">Mã này sẽ hết hạn sau <strong>5 phút</strong>. Vui lòng tuyệt đối không chia sẻ mã này cho bất kỳ ai.</p>
-            </div>
-          `,
-        });
-      } catch (mailError: any) {
-        // Trong trường hợp Gmail SMTP chậm hoặc timeout mạng, OTP đã được lưu an toàn trong DB
-      }
+    if (!otpRes.success) {
+      return { success: false, error: otpRes.error };
     }
 
     return {
@@ -366,56 +339,16 @@ export async function verifySecurityOtpService(email: string, code: string) {
       return { success: false, error: "Vui lòng nhập đầy đủ email và mã OTP." };
     }
 
-    const cleanEmail = email.trim().toLowerCase();
-    const attemptInfo = failedOtpAttempts.get(cleanEmail);
-
-    // Anti-brute-force check: lock after 5 failed attempts
-    if (attemptInfo && attemptInfo.count >= 5) {
-      await prisma.verificationCode.deleteMany({ where: { email: cleanEmail } });
-      return {
-        success: false,
-        error: "Bạn đã nhập sai mã xác thực quá 5 lần. Mã này đã bị vô hiệu hóa vì lý do an toàn.",
-      };
-    }
-
-    const validCode = await prisma.verificationCode.findFirst({
-      where: {
-        email: cleanEmail,
-        expiresAt: { gt: new Date() },
-      },
-      orderBy: { createdAt: "desc" },
+    const verifyRes = await verifyOtpService({
+      email,
+      code,
+      purpose: "security",
+      consume: false,
     });
 
-    if (!validCode) {
-      return { success: false, error: "Mã xác thực không đúng hoặc đã hết hạn." };
+    if (!verifyRes.success) {
+      return { success: false, error: verifyRes.error };
     }
-
-    // Timing-safe comparison to prevent timing attacks
-    const codeBuf = Buffer.from(code.trim());
-    const validBuf = Buffer.from(validCode.code.trim());
-    const isMatch =
-      codeBuf.length === validBuf.length && crypto.timingSafeEqual(codeBuf, validBuf);
-
-    if (!isMatch) {
-      const newCount = (attemptInfo?.count || 0) + 1;
-      if (newCount >= 5) {
-        await prisma.verificationCode.deleteMany({ where: { email: cleanEmail } });
-        failedOtpAttempts.set(cleanEmail, { count: newCount });
-        return {
-          success: false,
-          error: "Bạn đã nhập sai mã xác thực quá 5 lần. Mã này đã bị vô hiệu hóa vì lý do an toàn.",
-        };
-      } else {
-        failedOtpAttempts.set(cleanEmail, { count: newCount });
-        return {
-          success: false,
-          error: `Mã xác thực không chính xác. Bạn còn ${5 - newCount} lần thử.`,
-        };
-      }
-    }
-
-    // Reset failed counter upon successful match
-    failedOtpAttempts.delete(cleanEmail);
 
     return {
       success: true,
@@ -459,6 +392,8 @@ export async function changePasswordService(
       data: { password: hashed },
     });
 
+    await revokeAllUserJwtTokens(userId);
+
     return {
       success: true,
       message: "Đổi mật khẩu thành công!",
@@ -480,31 +415,23 @@ export async function resetPasswordWithOtpService(
     if (!email || !code || !newPass) {
       return { success: false, error: "Thiếu thông tin đặt lại mật khẩu." };
     }
-    if (newPass.length < 8) {
-      return { success: false, error: "Mật khẩu mới phải dài ít nhất 8 ký tự." };
+    if (newPass.length < SECURITY_MIN_PASSWORD_LENGTH) {
+      return {
+        success: false,
+        error: `Mật khẩu mới phải dài ít nhất ${SECURITY_MIN_PASSWORD_LENGTH} ký tự.`,
+      };
     }
 
-    const cleanEmail = email.trim().toLowerCase();
-    const validCode = await prisma.verificationCode.findFirst({
-      where: {
-        email: cleanEmail,
-        expiresAt: { gt: new Date() },
-      },
-      orderBy: { createdAt: "desc" },
+    const cleanEmail = normalizeEmail(email);
+    const verifyRes = await verifyOtpService({
+      email: cleanEmail,
+      code,
+      purpose: "security",
+      consume: false,
     });
 
-    if (!validCode) {
-      return { success: false, error: "Mã xác thực không đúng hoặc đã hết hạn." };
-    }
-
-    // Timing-safe comparison of code
-    const codeBuf = Buffer.from(code.trim());
-    const validBuf = Buffer.from(validCode.code.trim());
-    const isMatch =
-      codeBuf.length === validBuf.length && crypto.timingSafeEqual(codeBuf, validBuf);
-
-    if (!isMatch) {
-      return { success: false, error: "Mã xác thực không đúng hoặc đã hết hạn." };
+    if (!verifyRes.success) {
+      return { success: false, error: verifyRes.error };
     }
 
     const user = await prisma.user.findUnique({ where: { email: cleanEmail } });
@@ -512,24 +439,29 @@ export async function resetPasswordWithOtpService(
       return { success: false, error: "Tài khoản không tồn tại." };
     }
 
-    const hashed = await bcrypt.hash(newPass, 10);
-    await prisma.user.update({
-      where: { id: user.id },
-      data: { password: hashed },
+    const hashed = await bcrypt.hash(newPass, 12);
+    await prisma.$transaction(async (tx) => {
+      const consumed = await consumeVerifiedOtpInTx(tx, verifyRes.record);
+      if (!consumed) {
+        throw new Error("OTP_ALREADY_CONSUMED");
+      }
+      await tx.user.update({
+        where: { id: user.id },
+        data: { password: hashed },
+      });
     });
 
-    // Xóa mã OTP đã sử dụng (Single-use OTP)
-    try {
-      await prisma.verificationCode.delete({ where: { id: validCode.id } });
-    } catch (_) {}
-
-    failedOtpAttempts.delete(cleanEmail);
+    clearOtpFailedAttempts(cleanEmail, "security");
+    await revokeAllUserJwtTokens(user.id);
 
     return {
       success: true,
       message: "Đặt lại mật khẩu thành công! Vui lòng đăng nhập lại.",
     };
   } catch (error: any) {
+    if (error instanceof Error && error.message === "OTP_ALREADY_CONSUMED") {
+      return { success: false, error: "Mã xác thực không đúng hoặc đã hết hạn." };
+    }
     return {
       success: false,
       error: error.message || "Lỗi đặt lại mật khẩu bằng mã OTP.",
@@ -563,14 +495,57 @@ export async function getPrivacySettingsService(userId: string) {
   }
 }
 
+const ALLOWED_PRIVACY_SCOPES = new Set(["everyone", "friends"]);
+const ALLOWED_FEEDBACK_CATEGORIES = new Set([
+  "Góp ý tính năng",
+  "Báo lỗi hệ thống",
+  "Yêu cầu hỗ trợ",
+  "Khác",
+]);
+
+function parseJsonObjectSafe(raw: string | null | undefined): Record<string, unknown> {
+  if (!raw) return {};
+  try {
+    const parsed = JSON.parse(raw);
+    if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
+      return parsed as Record<string, unknown>;
+    }
+  } catch {}
+  return {};
+}
+
 export async function updatePrivacySettingsService(
   userId: string,
   privacyData: any
 ) {
   try {
+    if (!privacyData || typeof privacyData !== "object" || Array.isArray(privacyData)) {
+      return { success: false, error: "Dữ liệu quyền riêng tư không hợp lệ." };
+    }
+
+    const user = await prisma.user.findUnique({
+      where: { id: userId },
+      select: { privacySettings: true },
+    });
+    if (!user) {
+      return { success: false, error: "Người dùng không tồn tại." };
+    }
+
+    const merged: Record<string, unknown> = parseJsonObjectSafe(user.privacySettings);
+    const input = privacyData as Record<string, unknown>;
+
+    if (typeof input.showOnline === "boolean") merged.showOnline = input.showOnline;
+    if (typeof input.publicProfile === "boolean") merged.publicProfile = input.publicProfile;
+    if (typeof input.onlineScope === "string" && ALLOWED_PRIVACY_SCOPES.has(input.onlineScope)) {
+      merged.onlineScope = input.onlineScope;
+    }
+    if (typeof input.profileScope === "string" && ALLOWED_PRIVACY_SCOPES.has(input.profileScope)) {
+      merged.profileScope = input.profileScope;
+    }
+
     await prisma.user.update({
       where: { id: userId },
-      data: { privacySettings: JSON.stringify(privacyData) },
+      data: { privacySettings: JSON.stringify(merged) },
     });
 
     return {
@@ -599,7 +574,12 @@ export async function getNotificationSettingsService(userId: string) {
 
     if (user?.notificationSettings) {
       try {
-        notifs = { ...notifs, ...JSON.parse(user.notificationSettings) };
+        const parsed = parseJsonObjectSafe(user.notificationSettings);
+        // Tương thích khóa cũ `tasks` nếu `streak` chưa từng được lưu
+        if (typeof parsed.streak !== "boolean" && typeof parsed.tasks === "boolean") {
+          parsed.streak = parsed.tasks;
+        }
+        notifs = { ...notifs, ...parsed };
       } catch (_) {}
     }
 
@@ -614,9 +594,30 @@ export async function updateNotificationSettingsService(
   notifData: any
 ) {
   try {
+    if (!notifData || typeof notifData !== "object" || Array.isArray(notifData)) {
+      return { success: false, error: "Dữ liệu cài đặt thông báo không hợp lệ." };
+    }
+
+    const user = await prisma.user.findUnique({
+      where: { id: userId },
+      select: { notificationSettings: true },
+    });
+    if (!user) {
+      return { success: false, error: "Người dùng không tồn tại." };
+    }
+
+    const merged: Record<string, unknown> = parseJsonObjectSafe(user.notificationSettings);
+    const input = notifData as Record<string, unknown>;
+
+    for (const key of ["allowEmail", "energy", "friendReq", "streak", "wikiShare"] as const) {
+      if (typeof input[key] === "boolean") {
+        merged[key] = input[key];
+      }
+    }
+
     await prisma.user.update({
       where: { id: userId },
-      data: { notificationSettings: JSON.stringify(notifData) },
+      data: { notificationSettings: JSON.stringify(merged) },
     });
 
     return {
@@ -631,25 +632,41 @@ export async function updateNotificationSettingsService(
 export async function submitFeedbackService(
   userId: string | null,
   userName: string | null,
-  content: string
+  content: string,
+  category?: string
 ) {
   try {
-    if (!content || !content.trim()) {
+    if (typeof content !== "string" || !content.trim()) {
       return { success: false, error: "Nội dung góp ý không được để trống." };
     }
 
-    if (content.length > 2000) {
+    const trimmedContent = content.trim();
+    if (trimmedContent.length > 2000) {
       return {
         success: false,
         error: "Nội dung góp ý không được vượt quá 2000 ký tự.",
       };
     }
 
+    let formattedContent = trimmedContent;
+    if (category !== undefined && category !== null) {
+      if (typeof category !== "string") {
+        return { success: false, error: "Danh mục góp ý không hợp lệ." };
+      }
+      const trimmedCategory = category.trim();
+      if (trimmedCategory.length > 0) {
+        if (!ALLOWED_FEEDBACK_CATEGORIES.has(trimmedCategory)) {
+          return { success: false, error: "Danh mục góp ý không hợp lệ." };
+        }
+        formattedContent = `[${trimmedCategory}] ${trimmedContent}`;
+      }
+    }
+
     await prisma.feedback.create({
       data: {
         userId,
         userName,
-        content: content.trim(),
+        content: formattedContent,
       },
     });
 
@@ -682,22 +699,100 @@ export async function getInterestTagsService() {
   }
 }
 
-export async function deleteAccountService(userId: string) {
+export interface DeleteAccountVerificationOptions {
+  password?: string;
+  otpCode?: string;
+  requireReauth?: boolean;
+}
+
+export async function deleteAccountService(
+  userId: string,
+  options: DeleteAccountVerificationOptions = {}
+) {
   try {
     if (!userId) {
-      return { success: false, error: "Chưa xác thực người dùng." };
+      return {
+        success: false,
+        code: "UNAUTHORIZED",
+        statusCode: 401,
+        error: "Chưa xác thực người dùng.",
+      };
     }
 
     const user = await prisma.user.findUnique({
       where: { id: userId },
-      select: { id: true, email: true },
+      select: { id: true, email: true, password: true },
     });
 
     if (!user) {
-      return { success: false, error: "Không tìm thấy người dùng." };
+      return {
+        success: false,
+        code: "USER_NOT_FOUND",
+        statusCode: 404,
+        error: "Không tìm thấy người dùng.",
+      };
+    }
+
+    const requireReauth = options.requireReauth ?? true;
+    const providedPassword =
+      typeof options.password === "string" && options.password.length > 0
+        ? options.password
+        : null;
+    const providedOtp =
+      typeof options.otpCode === "string" && options.otpCode.trim().length > 0
+        ? options.otpCode.trim()
+        : null;
+
+    let consumedOtpRecord: OtpStorageRecord | null = null;
+    const cleanEmail = normalizeEmail(user.email);
+
+    if (requireReauth) {
+      if (user.password && providedPassword) {
+        const isPasswordValid = await bcrypt.compare(providedPassword, user.password);
+        if (!isPasswordValid) {
+          return {
+            success: false,
+            code: "INVALID_PASSWORD",
+            statusCode: 401,
+            error: "Mật khẩu xác nhận không chính xác.",
+          };
+        }
+      } else if (providedOtp) {
+        const otpRes = await verifyOtpService({
+          email: cleanEmail,
+          code: providedOtp,
+          purpose: "delete_account",
+          consume: false,
+        });
+        if (!otpRes.success) {
+          return {
+            success: false,
+            code: otpRes.code,
+            statusCode: otpRes.statusCode,
+            error: otpRes.error,
+          };
+        }
+        consumedOtpRecord = otpRes.record;
+      } else {
+        return {
+          success: false,
+          code: "REAUTH_REQUIRED",
+          statusCode: 400,
+          error: user.password
+            ? "Vui lòng nhập mật khẩu hoặc mã OTP để xác nhận xóa tài khoản."
+            : "Vui lòng xác nhận bằng mã OTP gửi qua Email trước khi xóa tài khoản.",
+        };
+      }
     }
 
     await prisma.$transaction(async (tx) => {
+      if (consumedOtpRecord) {
+        const consumed = await consumeVerifiedOtpInTx(tx, consumedOtpRecord);
+        if (!consumed) {
+          throw new Error("OTP_ALREADY_CONSUMED");
+        }
+      }
+
       await tx.userStats.deleteMany({ where: { userId } });
       await tx.account.deleteMany({ where: { userId } });
       await tx.session.deleteMany({ where: { userId } });
@@ -705,34 +800,83 @@ export async function deleteAccountService(userId: string) {
       await tx.userTaskProgress.deleteMany({ where: { userId } });
       await tx.userProgress.deleteMany({ where: { userId } });
       await tx.quizAttempt.deleteMany({ where: { userId } });
+      await tx.quizSession.deleteMany({ where: { userId } });
       await tx.dailyGacha.deleteMany({ where: { userId } });
       await tx.userAchievement.deleteMany({ where: { userId } });
       await tx.streakFreezeUsage.deleteMany({ where: { userId } });
       await tx.friendship.deleteMany({
-        where: { OR: [{ user1Id: userId }, { user2Id: userId }] },
+        where: { OR: [{ userId1: userId }, { userId2: userId }] },
       });
-      await tx.groupMember.deleteMany({ where: { userId } });
+      await tx.favoriteVideo.deleteMany({ where: { userId } });
+      await tx.favoritePlaylist.deleteMany({ where: { userId } });
       await tx.wikiQuizAttempt.deleteMany({ where: { userId } });
       await tx.dailyStat.deleteMany({ where: { userId } });
       await tx.coinTransaction.deleteMany({ where: { userId } });
       await tx.chatMessage.deleteMany({
         where: { OR: [{ senderId: userId }, { receiverId: userId }] },
       });
+      await tx.groupMember.deleteMany({ where: { userId } });
+
+      const ledGroups = await tx.chatGroup.findMany({
+        where: { leaderId: userId },
+        include: {
+          members: {
+            orderBy: { joinedAt: "asc" },
+            take: 1,
+            select: { userId: true },
+          },
+        },
+      });
+      for (const group of ledGroups) {
+        if (group.members.length > 0) {
+          await tx.chatGroup.update({
+            where: { id: group.id },
+            data: { leaderId: group.members[0].userId },
+          });
+        } else {
+          await tx.chatMessage.deleteMany({ where: { groupId: group.id } });
+          await tx.chatGroup.delete({ where: { id: group.id } });
+        }
+      }
+
       await tx.order.deleteMany({ where: { userId } });
       await tx.feedback.deleteMany({ where: { userId } });
-      await tx.verificationCode.deleteMany({ where: { email: user.email } });
+      await tx.reportedVideo.deleteMany({ where: { reportedBy: userId } });
+      await tx.verificationCode.deleteMany({
+        where: {
+          OR: [
+            { email: user.email },
+            { email: cleanEmail },
+            { email: getOtpStorageConfig(cleanEmail, "delete_account").primaryKey },
+            { email: getOtpStorageConfig(cleanEmail, "register").primaryKey },
+            { email: getOtpStorageConfig(cleanEmail, "reset_password").primaryKey },
+          ],
+        },
+      });
 
       await tx.user.delete({ where: { id: userId } });
     });
+
+    await revokeAllUserJwtTokens(userId);
 
     return {
       success: true,
       message: "Tài khoản của bạn đã được xóa vĩnh viễn.",
     };
-  } catch (error: any) {
+  } catch (error: unknown) {
+    if (error instanceof Error && error.message === "OTP_ALREADY_CONSUMED") {
+      return {
+        success: false,
+        code: "INVALID_OTP",
+        statusCode: 400,
+        error: "Mã xác thực OTP đã được sử dụng hoặc hết hạn.",
+      };
+    }
     return {
       success: false,
-      error: error.message || "Lỗi xóa tài khoản vĩnh viễn.",
+      code: "DELETE_ACCOUNT_FAILED",
+      statusCode: 500,
+      error: error instanceof Error ? error.message : "Lỗi xóa tài khoản vĩnh viễn.",
     };
   }
 }

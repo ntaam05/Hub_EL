@@ -1,13 +1,17 @@
 // src/app/api/v1/settings/security/reset-password/route.ts
 import { NextResponse } from "next/server";
-import { authenticateApiRequest } from "@/lib/api-auth";
+import { authenticateActiveApiRequest } from "@/lib/api-auth";
+import { enforceApiRateLimit } from "@/lib/rate-limit";
 import { resetPasswordWithOtpService } from "@/services/settings.service";
 import { prisma } from "@/lib/prisma";
 
 export async function POST(req: Request) {
   try {
-    const auth = authenticateApiRequest(req);
+    const auth = await authenticateActiveApiRequest(req);
     if (auth.errorResponse) return auth.errorResponse;
+
+    const rateLimited = await enforceApiRateLimit(req, "PASSWORD_RESET", auth.userId);
+    if (rateLimited) return rateLimited;
 
     const body = await req.json();
     const { code, newPassword } = body;

@@ -1,5 +1,6 @@
 import { prisma } from "@/lib/prisma";
 import { getMaxEnergy } from "@/lib/leveling";
+import { getVnTodayUtcDate } from "@/lib/vn-date";
 
 export async function syncUserStatus(userId: string) {
   try {
@@ -8,8 +9,10 @@ export async function syncUserStatus(userId: string) {
       select: {
         lastStudyDate: true,
         currentStreak: true,
+        streakFreezes: true,
         level: true,
         isPro: true,
+        premiumExpiresAt: true,
         gracePeriodEndsAt: true,
         aiTokens: true,
       },
@@ -17,29 +20,42 @@ export async function syncUserStatus(userId: string) {
 
     if (!user) return null;
 
-    const vnTime = new Date(new Date().toLocaleString("en-US", { timeZone: "Asia/Ho_Chi_Minh" }));
-    const today = new Date(Date.UTC(vnTime.getFullYear(), vnTime.getMonth(), vnTime.getDate()));
+    const now = new Date();
+    const today = getVnTodayUtcDate(now);
 
     let needsUpdate = false;
-    const updateData: any = {};
+    const updateData: Record<string, unknown> = {};
 
     if (user.lastStudyDate) {
-      const lastStudy = new Date(user.lastStudyDate);
-      const lastStudyDay = new Date(Date.UTC(lastStudy.getFullYear(), lastStudy.getMonth(), lastStudy.getDate()));
-
+      const lastStudyDay = getVnTodayUtcDate(new Date(user.lastStudyDate));
       const diffDays = Math.floor((today.getTime() - lastStudyDay.getTime()) / (1000 * 60 * 60 * 24));
 
-      if (diffDays > 1 && user.currentStreak > 0) {
+      // Chỉ reset streak về 0 khi bỏ học > 1 ngày và không còn Streak Freeze
+      if (diffDays > 1 && user.currentStreak > 0 && (user.streakFreezes || 0) <= 0) {
         updateData.currentStreak = 0;
         needsUpdate = true;
       }
     }
 
-    const maxEnergy = getMaxEnergy(user.level, user.isPro);
-    const isGracePeriodActive = user.gracePeriodEndsAt && new Date(user.gracePeriodEndsAt) > vnTime;
+    let effectiveIsPro = Boolean(user.isPro);
+    let gracePeriodEndsAt = user.gracePeriodEndsAt ? new Date(user.gracePeriodEndsAt) : null;
 
-    if (!user.isPro && !isGracePeriodActive && user.aiTokens > maxEnergy) {
-      updateData.aiTokens = maxEnergy;
+    if (effectiveIsPro && user.premiumExpiresAt && new Date(user.premiumExpiresAt) < now) {
+      effectiveIsPro = false;
+      gracePeriodEndsAt = new Date(now.getTime() + 3 * 24 * 60 * 60 * 1000);
+      updateData.isPro = false;
+      updateData.gracePeriodEndsAt = gracePeriodEndsAt;
+      needsUpdate = true;
+    }
+
+    const maxEnergy = getMaxEnergy(user.level, effectiveIsPro);
+
+    // Chỉ thu hồi phần năng lượng PRO dư khi hết hạn thời gian ân hạn 3 ngày (không xóa năng lượng thưởng hợp lệ)
+    if (!effectiveIsPro && gracePeriodEndsAt && gracePeriodEndsAt <= now) {
+      updateData.gracePeriodEndsAt = null;
+      if (user.aiTokens > maxEnergy) {
+        updateData.aiTokens = maxEnergy;
+      }
       needsUpdate = true;
     }
 
@@ -51,8 +67,10 @@ export async function syncUserStatus(userId: string) {
     }
 
     return {
-      syncedStreak: updateData.currentStreak !== undefined ? updateData.currentStreak : user.currentStreak,
-      syncedTokens: updateData.aiTokens !== undefined ? updateData.aiTokens : user.aiTokens,
+      syncedStreak:
+        typeof updateData.currentStreak === "number" ? updateData.currentStreak : user.currentStreak,
+      syncedTokens:
+        typeof updateData.aiTokens === "number" ? updateData.aiTokens : user.aiTokens,
       maxEnergy,
     };
   } catch (error) {

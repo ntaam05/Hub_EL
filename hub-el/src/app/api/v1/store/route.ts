@@ -1,11 +1,11 @@
 // src/app/api/v1/store/route.ts
 import { NextResponse } from "next/server";
-import { authenticateApiRequest } from "@/lib/api-auth";
+import { authenticateActiveApiRequest } from "@/lib/api-auth";
 import { getStoreCatalogService } from "@/services/store.service";
 
 export async function GET(req: Request) {
   try {
-    const auth = authenticateApiRequest(req);
+    const auth = await authenticateActiveApiRequest(req);
     if (auth.errorResponse) return auth.errorResponse;
 
     const res = await getStoreCatalogService(auth.userId);

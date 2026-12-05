@@ -1,15 +1,19 @@
 import { NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
-import bcrypt from "bcryptjs";
 import { signAccessToken, signRefreshToken } from "@/lib/jwt";
-import { sendEmail } from "@/lib/mail/mail";
+import { enforceApiRateLimit } from "@/lib/rate-limit";
+import {
+  issueOtpService,
+  normalizeEmail,
+  registerVerifiedAccountService,
+} from "@/services/otp.service";
 
 export async function POST(req: Request) {
   try {
     const body = await req.json();
     const { email, password, name, code, action } = body;
 
-    if (!email) {
+    if (!email || typeof email !== "string" || !email.trim()) {
       return NextResponse.json(
         {
           success: false,
@@ -22,11 +26,19 @@ export async function POST(req: Request) {
       );
     }
 
-    const normalizedEmail = email.trim().toLowerCase();
+    const normalizedEmail = normalizeEmail(email);
+    const isOtpStep = action === "send_otp" || (!code && !password);
+    const rateLimited = await enforceApiRateLimit(
+      req,
+      isOtpStep ? "OTP_ISSUE" : "AUTH_REGISTER",
+      normalizedEmail
+    );
+    if (rateLimited) return rateLimited;
 
     // 1. Kiểm tra Email đã tồn tại chưa
     const existingUser = await prisma.user.findUnique({
       where: { email: normalizedEmail },
+      select: { id: true },
     });
 
     if (existingUser) {
@@ -44,28 +56,27 @@ export async function POST(req: Request) {
 
     // 2. Yêu cầu gửi OTP đăng ký
     if (action === "send_otp" || (!code && !password)) {
-      const otp = Math.floor(100000 + Math.random() * 900000).toString();
-      const expiresAt = new Date(Date.now() + 5 * 60 * 1000); // 5 phút
-
-      // Xóa mã cũ
-      await prisma.verificationCode.deleteMany({
-        where: { email: normalizedEmail },
+      const otpRes = await issueOtpService({
+        email: normalizedEmail,
+        purpose: "register",
+        ttlMs: 5 * 60 * 1000,
+        subject: "Mã xác thực đăng ký Hub-EL",
+        htmlBuilder: (otp) =>
+          `<h2>Mã xác thực của bạn là: <b style="color: blue;">${otp}</b></h2><p>Mã này sẽ hết hạn sau 5 phút.</p>`,
       });
 
-      await prisma.verificationCode.create({
-        data: {
-          email: normalizedEmail,
-          code: otp,
-          expiresAt,
-        },
-      });
-
-      // Gửi email
-      await sendEmail(
-        normalizedEmail,
-        "Mã xác thực đăng ký Hub-EL",
-        `<h2>Mã xác thực của bạn là: <b style="color: blue;">${otp}</b></h2><p>Mã này sẽ hết hạn sau 5 phút.</p>`
-      );
+      if (!otpRes.success) {
+        return NextResponse.json(
+          {
+            success: false,
+            error: {
+              code: otpRes.code,
+              message: otpRes.error,
+            },
+          },
+          { status: otpRes.statusCode }
+        );
+      }
 
       return NextResponse.json({
         success: true,
@@ -73,64 +84,28 @@ export async function POST(req: Request) {
       });
     }
 
-    // 3. Tiến hành Tạo tài khoản (Verify OTP nếu có, hoặc tạo trực tiếp)
-    if (!password || password.length < 6) {
+    // 3. Bắt buộc xác thực OTP và tạo tài khoản thống nhất qua registerVerifiedAccountService
+    const regRes = await registerVerifiedAccountService({
+      email: normalizedEmail,
+      password: typeof password === "string" ? password : "",
+      name: typeof name === "string" ? name : undefined,
+      code: typeof code === "string" ? code : "",
+    });
+
+    if (!regRes.success) {
       return NextResponse.json(
         {
           success: false,
           error: {
-            code: "VALIDATION_ERROR",
-            message: "Mật khẩu phải từ 6 ký tự trở lên!",
+            code: regRes.code,
+            message: regRes.error,
           },
         },
-        { status: 400 }
+        { status: regRes.statusCode }
       );
     }
 
-    if (code) {
-      const validCode = await prisma.verificationCode.findFirst({
-        where: {
-          email: normalizedEmail,
-          code: code.trim(),
-          expiresAt: { gt: new Date() },
-        },
-      });
-
-      if (!validCode) {
-        return NextResponse.json(
-          {
-            success: false,
-            error: {
-              code: "INVALID_OTP",
-              message: "Mã xác thực OTP không đúng hoặc đã hết hạn!",
-            },
-          },
-          { status: 400 }
-        );
-      }
-
-      // Xóa OTP sau khi dùng
-      await prisma.verificationCode.deleteMany({
-        where: { email: normalizedEmail },
-      });
-    }
-
-    // Hash mật khẩu
-    const hashedPassword = await bcrypt.hash(password, 12);
-    const safePrefix = normalizedEmail.split("@")[0].replace(/[^a-zA-Z0-9]/g, "");
-    const bulletproofUsername = `${safePrefix}_${Date.now()}`;
-
-    const newUser = await prisma.user.create({
-      data: {
-        email: normalizedEmail,
-        name: name || safePrefix,
-        fullName: name,
-        password: hashedPassword,
-        username: bulletproofUsername,
-        freeCoins: 100, // Tặng 100 xu tân thủ
-        aiTokens: 20,   // Tặng 20 năng lượng tân thủ
-      },
-    });
+    const newUser = regRes.user;
 
     const payload = {
       id: newUser.id,

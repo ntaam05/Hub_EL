@@ -1,5 +1,7 @@
 // src/lib/leveling.ts
+import type { Prisma } from "@prisma/client";
 import { prisma } from "@/lib/prisma";
+import { getVnTodayUtcDate } from "@/lib/vn-date";
 /**
  * Công thức tính XP cần thiết để lên cấp tiếp theo.
  * Sử dụng đường cong bậc 2 (Quadratic) để kiểm soát lạm phát XP.
@@ -49,95 +51,340 @@ export function getMaxEnergy(level: number, isPro: boolean): number {
 // =========================================
 // 3. HÀM XỬ LÝ LÕI: CỘNG THƯỞNG & LÊN CẤP
 // =========================================
+export async function lockUserRowInTx(
+  tx: Prisma.TransactionClient,
+  userId: string
+): Promise<void> {
+  const rawCapable = tx as Prisma.TransactionClient & {
+    $queryRaw?: (strings: TemplateStringsArray, ...values: unknown[]) => Promise<unknown>;
+  };
+  if (typeof rawCapable.$queryRaw === "function") {
+    await rawCapable.$queryRaw`SELECT id FROM users WITH (UPDLOCK, ROWLOCK) WHERE id = ${userId}`;
+  }
+}
+
+export async function applyExpAndRewardsInTx(
+  tx: Prisma.TransactionClient,
+  userId: string,
+  baseExp: number,
+  baseCoins: number,
+  extraUserUpdates?: Omit<
+    Prisma.UserUpdateInput,
+    "xp" | "level" | "freeCoins" | "aiTokens" | "isPro" | "gracePeriodEndsAt"
+  >
+) {
+  await lockUserRowInTx(tx, userId);
+
+  const user = await tx.user.findUnique({ where: { id: userId } });
+  if (!user) throw new Error("Không tìm thấy người dùng");
+
+  const now = new Date();
+  let isPro = user.isPro;
+  let gracePeriod = user.gracePeriodEndsAt;
+  let currentEnergy = user.aiTokens;
+
+  // A. KIỂM TRA HẾT HẠN PREMIUM & ÂN HẠN 3 NGÀY
+  if (isPro && user.premiumExpiresAt && user.premiumExpiresAt < now) {
+    isPro = false;
+    gracePeriod = new Date(now.getTime() + 3 * 24 * 60 * 60 * 1000);
+  }
+
+  const currentMaxEnergy = getMaxEnergy(user.level, isPro);
+
+  if (!isPro && gracePeriod && gracePeriod < now) {
+    gracePeriod = null;
+    if (currentEnergy > currentMaxEnergy) {
+      currentEnergy = currentMaxEnergy;
+    }
+  }
+
+  // B. TÍNH TOÁN BUFF (TỪ PREMIUM & CẤP ĐỘ)
+  let finalExp = baseExp;
+  let finalCoins = baseCoins;
+
+  if (isPro) {
+    finalExp += Math.floor(baseExp * CONFIG.PRO_XP_BONUS);
+    finalCoins += Math.floor(baseCoins * CONFIG.PRO_COIN_BONUS);
+  }
+
+  finalCoins += Math.floor(baseCoins * (user.level * CONFIG.COIN_BONUS_PER_LVL));
+
+  // C. LOGIC LÊN CẤP (VÒNG LẶP CHO PHÉP NHẢY NHIỀU CẤP 1 LÚC)
+  let newXp = user.xp + finalExp;
+  let newLevel = user.level;
+  let hasLeveledUp = false;
+
+  while (newXp >= getRequiredXp(newLevel)) {
+    newXp -= getRequiredXp(newLevel);
+    newLevel++;
+    hasLeveledUp = true;
+  }
+
+  if (hasLeveledUp) {
+    const newLevelMaxEnergy = getMaxEnergy(newLevel, isPro);
+    currentEnergy += newLevelMaxEnergy;
+  }
+
+  // D. LƯU CẬP NHẬT VÀO DATABASE
+  const updatedUser = await tx.user.update({
+    where: { id: userId },
+    data: {
+      ...extraUserUpdates,
+      xp: newXp,
+      level: newLevel,
+      freeCoins: { increment: finalCoins },
+      aiTokens: currentEnergy,
+      isPro: isPro,
+      gracePeriodEndsAt: gracePeriod,
+    },
+  });
+
+  const userStats = {
+    xp: newXp,
+    level: newLevel,
+    freeCoins:
+      typeof updatedUser?.freeCoins === "number"
+        ? updatedUser.freeCoins
+        : (user.freeCoins || 0) + finalCoins,
+    aiTokens: currentEnergy,
+    isPro,
+    ...(typeof updatedUser?.currentStreak === "number"
+      ? { currentStreak: updatedUser.currentStreak }
+      : {}),
+    ...(typeof updatedUser?.highestStreak === "number"
+      ? { highestStreak: updatedUser.highestStreak }
+      : {}),
+    ...(typeof updatedUser?.streakFreezes === "number"
+      ? { streakFreezes: updatedUser.streakFreezes }
+      : {}),
+    ...(updatedUser?.lastStudyDate !== undefined
+      ? { lastStudyDate: updatedUser.lastStudyDate }
+      : {}),
+    ...(updatedUser?.lastDailyCoinGrant !== undefined
+      ? { lastDailyCoinGrant: updatedUser.lastDailyCoinGrant }
+      : {}),
+  };
+
+  return {
+    success: true as const,
+    finalExp,
+    finalCoins,
+    newLevel,
+    hasLeveledUp,
+    userStats,
+  };
+}
+
 export async function addExpAndRewards(userId: string, baseExp: number, baseCoins: number) {
   try {
-    const user = await prisma.user.findUnique({ where: { id: userId } });
-    if (!user) throw new Error("Không tìm thấy người dùng");
-
-    const now = new Date();
-    let isPro = user.isPro;
-    let gracePeriod = user.gracePeriodEndsAt;
-    let currentEnergy = user.aiTokens;
-
-    // ---------------------------------------------------------
-    // A. KIỂM TRA HẾT HẠN PREMIUM & ÂN HẠN 3 NGÀY
-    // ---------------------------------------------------------
-    if (isPro && user.premiumExpiresAt && user.premiumExpiresAt < now) {
-      // 1. Vừa mới hết hạn PRO -> Cấp cho 3 ngày ân hạn để xài năng lượng dư
-      isPro = false;
-      gracePeriod = new Date(now.getTime() + 3 * 24 * 60 * 60 * 1000); // +3 Ngày
-    }
-
-    const currentMaxEnergy = getMaxEnergy(user.level, isPro);
-
-    if (!isPro && gracePeriod && gracePeriod < now) {
-      // 2. Đã qua 3 ngày ân hạn -> Xóa dấu vết ân hạn & ÉP NĂNG LƯỢNG VỀ GIỚI HẠN
-      gracePeriod = null; 
-      if (currentEnergy > currentMaxEnergy) {
-         currentEnergy = currentMaxEnergy; 
-      }
-    }
-
-    // ---------------------------------------------------------
-    // B. TÍNH TOÁN BUFF (TỪ PREMIUM & CẤP ĐỘ)
-    // ---------------------------------------------------------
-    let finalExp = baseExp;
-    let finalCoins = baseCoins;
-
-    // Nếu là PRO -> +% XP và +% Xu
-    if (isPro) {
-      finalExp += Math.floor(baseExp * CONFIG.PRO_XP_BONUS);
-      finalCoins += Math.floor(baseCoins * CONFIG.PRO_COIN_BONUS);
-    }
-    
-    // Tăng Xu nhận được dựa trên Cấp độ (VD: Cấp 10 -> +10% Xu)
-    finalCoins += Math.floor(baseCoins * (user.level * CONFIG.COIN_BONUS_PER_LVL));
-
-    // ---------------------------------------------------------
-    // C. LOGIC LÊN CẤP (VÒNG LẶP CHO PHÉP NHẢY NHIỀU CẤP 1 LÚC)
-    // ---------------------------------------------------------
-    let newXp = user.xp + finalExp;
-    let newLevel = user.level;
-    let hasLeveledUp = false;
-
-    // Chừng nào XP hiện tại còn lớn hơn XP yêu cầu của cấp này -> Lên cấp
-    while (newXp >= getRequiredXp(newLevel)) {
-      newXp -= getRequiredXp(newLevel); // Trừ đi số XP đã dùng, giữ lại phần dư
-      newLevel++;
-      hasLeveledUp = true;
-    }
-
-    // Nếu lên cấp, thưởng Năng Lượng (VD: Cộng thêm 1 bình năng lượng mới)
-    if (hasLeveledUp) {
-      const newLevelMaxEnergy = getMaxEnergy(newLevel, isPro);
-      currentEnergy += newLevelMaxEnergy; 
-    }
-
-    // ---------------------------------------------------------
-    // D. LƯU CẬP NHẬT VÀO DATABASE
-    // ---------------------------------------------------------
-    await prisma.user.update({
-      where: { id: userId },
-      data: {
-        xp: newXp,
-        level: newLevel,
-        freeCoins: { increment: finalCoins },
-        aiTokens: currentEnergy,
-        isPro: isPro,
-        gracePeriodEndsAt: gracePeriod
-      }
-    });
-
-    return { 
-      success: true, 
-      finalExp, 
-      finalCoins, 
-      newLevel, 
-      hasLeveledUp 
-    };
-
+    return await prisma.$transaction((tx) =>
+      applyExpAndRewardsInTx(tx, userId, baseExp, baseCoins)
+    );
   } catch (error: any) {
     console.error("LỖI XỬ LÝ LEVEL:", error);
-    return { success: false, error: error.message };
+    return { success: false as const, error: error.message };
   }
+}
+
+/**
+ * Cộng phần thưởng thành tựu (XP cố định, Xu, Năng lượng) vào tài khoản trong Transaction,
+ * xử lý lên cấp nhiều bậc, hồi năng lượng khi lên cấp, ghi DailyStat và CoinTransaction.
+ */
+export async function applyAchievementRewardsInTx(
+  tx: Prisma.TransactionClient,
+  userId: string,
+  rewards: {
+    xpBonus: number;
+    coinsBonus: number;
+    energyBonus: number;
+    unlockSummary?: string;
+  }
+) {
+  const { xpBonus, coinsBonus, energyBonus, unlockSummary } = rewards;
+  if (xpBonus <= 0 && coinsBonus <= 0 && energyBonus <= 0) {
+    return { newLevel: null as number | null, hasLeveledUp: false };
+  }
+
+  await lockUserRowInTx(tx, userId);
+
+  const user = await tx.user.findUnique({
+    where: { id: userId },
+    select: {
+      xp: true,
+      level: true,
+      freeCoins: true,
+      aiTokens: true,
+      isPro: true,
+      premiumExpiresAt: true,
+    },
+  });
+  if (!user) throw new Error("Không tìm thấy người dùng");
+
+  const now = new Date();
+  const effectiveIsPro =
+    Boolean(user.isPro) &&
+    (!user.premiumExpiresAt || user.premiumExpiresAt >= now);
+
+  let newXp = (user.xp || 0) + xpBonus;
+  let newLevel = user.level || 1;
+  let hasLeveledUp = false;
+
+  while (newXp >= getRequiredXp(newLevel)) {
+    newXp -= getRequiredXp(newLevel);
+    newLevel++;
+    hasLeveledUp = true;
+  }
+
+  const levelUpEnergy = hasLeveledUp ? getMaxEnergy(newLevel, effectiveIsPro) : 0;
+  const finalEnergy = (user.aiTokens || 0) + energyBonus + levelUpEnergy;
+
+  await tx.user.update({
+    where: { id: userId },
+    data: {
+      xp: newXp,
+      level: newLevel,
+      freeCoins: { increment: coinsBonus },
+      aiTokens: finalEnergy,
+    },
+  });
+
+  if (xpBonus > 0) {
+    const todayUtc = getVnTodayUtcDate(now);
+    await tx.dailyStat.upsert({
+      where: { userId_date: { userId, date: todayUtc } },
+      update: {
+        xpGained: { increment: xpBonus },
+      },
+      create: {
+        userId,
+        date: todayUtc,
+        xpGained: xpBonus,
+        studySeconds: 0,
+        correctAnswers: 0,
+        quizAttempts: 0,
+      },
+    });
+  }
+
+  if (coinsBonus > 0) {
+    await tx.coinTransaction.create({
+      data: {
+        userId,
+        amount: coinsBonus,
+        currencyType: "FREE",
+        reason: unlockSummary
+          ? `Phần thưởng thành tựu: ${unlockSummary}`.slice(0, 255)
+          : "Phần thưởng mở khóa thành tựu",
+      },
+    });
+  }
+
+  return { newLevel, hasLeveledUp };
+}
+
+/**
+ * Cộng phần thưởng XP/Xu cố định (không áp dụng hệ số nhân PRO/Level) trong Transaction,
+ * có khóa dòng User, xử lý lên cấp + hồi năng lượng lên cấp, ghi DailyStat và CoinTransaction.
+ */
+export async function applyFixedRewardsInTx(
+  tx: Prisma.TransactionClient,
+  userId: string,
+  params: {
+    xpDelta: number;
+    coinsDelta: number;
+    coinReason?: string;
+  }
+) {
+  const xpDelta = Math.max(0, Math.trunc(params.xpDelta || 0));
+  const coinsDelta = Math.max(0, Math.trunc(params.coinsDelta || 0));
+  if (xpDelta === 0 && coinsDelta === 0) {
+    return { newLevel: null as number | null, hasLeveledUp: false, userStats: null };
+  }
+
+  await lockUserRowInTx(tx, userId);
+
+  const user = await tx.user.findUnique({
+    where: { id: userId },
+    select: {
+      xp: true,
+      level: true,
+      freeCoins: true,
+      aiTokens: true,
+      isPro: true,
+      premiumExpiresAt: true,
+    },
+  });
+  if (!user) throw new Error("Không tìm thấy người dùng");
+
+  const now = new Date();
+  const effectiveIsPro =
+    Boolean(user.isPro) &&
+    (!user.premiumExpiresAt || user.premiumExpiresAt >= now);
+
+  let newXp = (user.xp || 0) + xpDelta;
+  let newLevel = user.level || 1;
+  let hasLeveledUp = false;
+
+  while (newXp >= getRequiredXp(newLevel)) {
+    newXp -= getRequiredXp(newLevel);
+    newLevel++;
+    hasLeveledUp = true;
+  }
+
+  const levelUpEnergy = hasLeveledUp ? getMaxEnergy(newLevel, effectiveIsPro) : 0;
+
+  const updatedUser = await tx.user.update({
+    where: { id: userId },
+    data: {
+      xp: newXp,
+      level: newLevel,
+      ...(coinsDelta > 0 ? { freeCoins: { increment: coinsDelta } } : {}),
+      ...(levelUpEnergy > 0 ? { aiTokens: { increment: levelUpEnergy } } : {}),
+    },
+  });
+
+  if (xpDelta > 0) {
+    const todayUtc = getVnTodayUtcDate(now);
+    await tx.dailyStat.upsert({
+      where: { userId_date: { userId, date: todayUtc } },
+      update: { xpGained: { increment: xpDelta } },
+      create: {
+        userId,
+        date: todayUtc,
+        xpGained: xpDelta,
+        studySeconds: 0,
+        correctAnswers: 0,
+        quizAttempts: 0,
+      },
+    });
+  }
+
+  if (coinsDelta > 0) {
+    await tx.coinTransaction.create({
+      data: {
+        userId,
+        amount: coinsDelta,
+        currencyType: "FREE",
+        reason: (params.coinReason || "Phần thưởng học tập").slice(0, 255),
+      },
+    });
+  }
+
+  return {
+    newLevel,
+    hasLeveledUp,
+    userStats: {
+      xp: newXp,
+      level: newLevel,
+      freeCoins:
+        typeof updatedUser?.freeCoins === "number"
+          ? updatedUser.freeCoins
+          : (user.freeCoins || 0) + coinsDelta,
+      aiTokens:
+        typeof updatedUser?.aiTokens === "number"
+          ? updatedUser.aiTokens
+          : (user.aiTokens || 0) + levelUpEnergy,
+      isPro: effectiveIsPro,
+    },
+  };
 }

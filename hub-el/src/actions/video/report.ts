@@ -1,29 +1,28 @@
 "use server";
 
-import { prisma } from "@/lib/prisma";
+import { checkProvidedUserIdMatch, requireActiveUserAction } from "@/lib/auth-guard";
+import { reportVideoService } from "@/services/video-actions.service";
 
 interface ReportData {
   videoId: string;
   title: string;
   channelName: string;
   reason: string;
-  userId: string;
+  userId?: string;
 }
 
 export async function reportVideoAction(data: ReportData) {
-  try {
-    // Lưu báo cáo vào database với trạng thái mặc định là PENDING
-    await prisma.reportedVideo.create({
-      data: {
-        videoId: data.videoId,
-        title: data.title,
-        channelName: data.channelName,
-        reason: data.reason,
-        reportedBy: data.userId
-      }
-    });
-    return { success: true };
-  } catch (error: any) {
-    return { success: false, error: error.message };
+  const guard = await requireActiveUserAction();
+  if (!guard.ok) {
+    return { success: false, code: guard.code, error: guard.error };
   }
+  const match = checkProvidedUserIdMatch(guard.userId, data.userId);
+  if (!match.ok) {
+    return { success: false, code: match.code, error: match.error };
+  }
+
+  return reportVideoService({
+    ...data,
+    userId: guard.userId,
+  });
 }

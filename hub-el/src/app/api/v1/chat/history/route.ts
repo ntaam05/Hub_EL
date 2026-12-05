@@ -1,9 +1,9 @@
 import { NextResponse } from "next/server";
-import { authenticateApiRequest } from "@/lib/api-auth";
+import { authenticateActiveApiRequest } from "@/lib/api-auth";
 import { getChatHistoryService } from "@/services/chat.service";
 
 export async function GET(req: Request) {
-  const auth = authenticateApiRequest(req);
+  const auth = await authenticateActiveApiRequest(req);
   if (auth.errorResponse) return auth.errorResponse;
 
   const { searchParams } = new URL(req.url);
@@ -22,15 +22,36 @@ export async function GET(req: Request) {
   const beforeParam = searchParams.get("before");
   const skipParam = searchParams.get("skip");
 
-  const limit = limitParam ? parseInt(limitParam) : undefined;
-  const beforeId = beforeIdParam ? parseInt(beforeIdParam) : undefined;
-  const skip = skipParam ? parseInt(skipParam) : undefined;
+  const parseOptionalInt = (raw: string | null, name: string, min: number) => {
+    if (raw === null || raw.trim() === "") return { ok: true as const, value: undefined };
+    const parsed = Number(raw);
+    if (!Number.isInteger(parsed) || parsed < min) {
+      return {
+        ok: false as const,
+        error: `Tham số '${name}' không hợp lệ (phải là số nguyên >= ${min}).`,
+      };
+    }
+    return { ok: true as const, value: parsed };
+  };
+
+  const parsedLimit = parseOptionalInt(limitParam, "limit", 1);
+  if (!parsedLimit.ok) {
+    return NextResponse.json({ success: false, error: parsedLimit.error }, { status: 400 });
+  }
+  const parsedBeforeId = parseOptionalInt(beforeIdParam, "beforeId", 1);
+  if (!parsedBeforeId.ok) {
+    return NextResponse.json({ success: false, error: parsedBeforeId.error }, { status: 400 });
+  }
+  const parsedSkip = parseOptionalInt(skipParam, "skip", 0);
+  if (!parsedSkip.ok) {
+    return NextResponse.json({ success: false, error: parsedSkip.error }, { status: 400 });
+  }
 
   const result = await getChatHistoryService(auth.userId, targetId, isGroup, {
-    limit,
-    beforeId,
+    limit: parsedLimit.value,
+    beforeId: parsedBeforeId.value,
     before: beforeParam || undefined,
-    skip,
+    skip: parsedSkip.value,
   });
 
   return NextResponse.json(result, { status: result.statusCode || (result.success ? 200 : 400) });

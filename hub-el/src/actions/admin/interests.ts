@@ -1,5 +1,7 @@
 "use server";
 
+import { requireAdminAction } from "@/lib/auth-guard";
+
 import { prisma } from "@/lib/prisma";
 import { revalidatePath } from "next/cache";
 
@@ -17,6 +19,8 @@ export async function getInterestTagsAction() {
 
 // 2. ADMIN THÊM SỞ THÍCH MỚI
 export async function createInterestTagAction(name: string) {
+  const guard = await requireAdminAction();
+  if (!guard.ok) return { success: false, code: guard.code, error: guard.error };
   try {
     const trimmedName = name.trim();
     if (!trimmedName) return { success: false, error: "Tên sở thích không được để trống" };
@@ -37,6 +41,8 @@ export async function createInterestTagAction(name: string) {
 
 // 3. ADMIN XÓA SỞ THÍCH
 export async function deleteInterestTagAction(id: number) {
+  const guard = await requireAdminAction();
+  if (!guard.ok) return { success: false, code: guard.code, error: guard.error };
   try {
     await prisma.interestTag.delete({
       where: { id }

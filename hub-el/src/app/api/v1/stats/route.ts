@@ -1,13 +1,13 @@
 import { NextResponse } from "next/server";
-import { authenticateApiRequest } from "@/lib/api-auth";
-import { getUserFullStats } from "@/actions/stats";
+import { authenticateActiveApiRequest } from "@/lib/api-auth";
+import { getUserFullStatsService } from "@/services/stats.service";
 
 export async function GET(req: Request) {
   try {
-    const auth = authenticateApiRequest(req);
+    const auth = await authenticateActiveApiRequest(req);
     if (auth.errorResponse) return auth.errorResponse;
 
-    const res = await getUserFullStats(auth.userId);
+    const res = await getUserFullStatsService(auth.userId);
     if (!res.success) {
       return NextResponse.json(
         { success: false, error: res.message || "Không thể tải dữ liệu thống kê." },

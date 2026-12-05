@@ -1,5 +1,7 @@
+import type { Prisma } from "@prisma/client";
 import { prisma } from "@/lib/prisma";
-import { addExpAndRewards, getMaxEnergy } from "@/lib/leveling";
+import { applyExpAndRewardsInTx, getMaxEnergy } from "@/lib/leveling";
+import { getVnTodayUtcDate } from "@/lib/vn-date";
 import { revalidatePath } from "next/cache";
 import crypto from "crypto";
 
@@ -41,6 +43,14 @@ export interface StudyDataPayload {
   quizzes: QuizQuestionRaw[];
 }
 
+export interface CheckedQuestionSnapshot {
+  index: number;
+  userAnswerText: string;
+  isCorrect: boolean;
+  correctAnswers: string[];
+  explanation: string;
+}
+
 export interface ActiveStudySession {
   sessionId: string;
   userId: string;
@@ -48,6 +58,7 @@ export interface ActiveStudySession {
   studyData: StudyDataPayload;
   submitted: boolean;
   attemptId?: number;
+  checkedAnswers?: Record<number, CheckedQuestionSnapshot>;
   createdAt: Date;
   expiresAt: Date;
 }
@@ -109,40 +120,192 @@ async function fetchFullWikiArticle(title: string): Promise<string | null> {
   }
 }
 
+function getStudySessionSecret(): string {
+  const secret = process.env.AUTH_SECRET || process.env.NEXTAUTH_SECRET;
+  if (secret && secret.trim().length > 0) return secret;
+  if (process.env.NODE_ENV === "production") {
+    throw new Error("AUTH_SECRET or NEXTAUTH_SECRET is required in production");
+  }
+  return "hub_el_secure_study_session_secret_2026";
+}
+
+const STUDY_SESSION_TTL_MS = 2 * 60 * 60 * 1000;
+
 function signSessionToken(payload: { sessionId: string; userId: string; cardId: number }): string {
-  const secret = process.env.AUTH_SECRET || "hub_el_secure_study_session_secret_2026";
-  const data = JSON.stringify(payload);
+  const secret = getStudySessionSecret();
+  const data = JSON.stringify({
+    ...payload,
+    exp: Date.now() + STUDY_SESSION_TTL_MS,
+  });
   const hmac = crypto.createHmac("sha256", secret).update(data).digest("hex");
   return Buffer.from(JSON.stringify({ data, hmac })).toString("base64");
 }
 
 function verifySessionToken(token: string): { sessionId: string; userId: string; cardId: number } | null {
   try {
-    const secret = process.env.AUTH_SECRET || "hub_el_secure_study_session_secret_2026";
-    const decoded = JSON.parse(Buffer.from(token, "base64").toString("utf8"));
+    const secret = getStudySessionSecret();
+    const decoded = JSON.parse(Buffer.from(token, "base64").toString("utf8")) as {
+      data?: string;
+      hmac?: string;
+    };
+    if (typeof decoded?.data !== "string" || typeof decoded?.hmac !== "string") return null;
     const calculatedHmac = crypto.createHmac("sha256", secret).update(decoded.data).digest("hex");
-    if (calculatedHmac !== decoded.hmac) return null;
-    return JSON.parse(decoded.data);
+    const providedBuf = Buffer.from(decoded.hmac, "utf8");
+    const expectedBuf = Buffer.from(calculatedHmac, "utf8");
+    if (providedBuf.length !== expectedBuf.length || !crypto.timingSafeEqual(providedBuf, expectedBuf)) {
+      return null;
+    }
+    const parsed = JSON.parse(decoded.data) as {
+      sessionId?: string;
+      userId?: string;
+      cardId?: number;
+      exp?: number;
+    };
+    if (typeof parsed.exp === "number" && parsed.exp <= Date.now()) {
+      return null;
+    }
+    if (!parsed.sessionId || !parsed.userId || !parsed.cardId) {
+      return null;
+    }
+    return { sessionId: parsed.sessionId, userId: parsed.userId, cardId: parsed.cardId };
   } catch {
     return null;
   }
 }
 
-// Kiểm tra & Tự động bơm đầy năng lượng AI nếu qua ngày mới
-async function ensureDailyEnergyRefill(user: any): Promise<number> {
-  let currentEnergy = user.aiTokens;
-  const now = new Date();
-  const vnTime = new Date(now.getTime() + 7 * 60 * 60 * 1000);
-  const todayStr = vnTime.toISOString().split("T")[0];
+const MULTIPLE_CHOICE_WIKI_TYPES = new Set([
+  "multiple_choice",
+  "guess_meaning",
+  "true_false",
+  "main_idea",
+  "inference",
+]);
 
-  let lastGrantStr = "";
-  if (user.lastDailyCoinGrant) {
-    const lastGrantVn = new Date(user.lastDailyCoinGrant.getTime() + 7 * 60 * 60 * 1000);
-    lastGrantStr = lastGrantVn.toISOString().split("T")[0];
+function gradeSingleWikiQuestion(
+  quiz: QuizQuestionRaw,
+  rawAnswer: unknown
+): { userAnswerText: string; isCorrect: boolean } {
+  const isMultiple = MULTIPLE_CHOICE_WIKI_TYPES.has(quiz.type);
+  let userAnswerText = "";
+  if (typeof rawAnswer === "number" && isMultiple && quiz.options[rawAnswer] !== undefined) {
+    userAnswerText = String(quiz.options[rawAnswer]);
+  } else if (rawAnswer !== null && rawAnswer !== undefined) {
+    userAnswerText = String(rawAnswer);
   }
 
-  if (todayStr !== lastGrantStr) {
-    currentEnergy = getMaxEnergy(user.level, user.isPro);
+  const isCorrect = quiz.correctAnswers.some(
+    (a: string) => String(a).trim().toLowerCase() === userAnswerText.trim().toLowerCase()
+  );
+
+  return { userAnswerText, isCorrect };
+}
+
+async function resolveActiveStudySession(
+  userId: string,
+  sessionId: string,
+  sessionToken?: string,
+  lockForSubmit: boolean = false
+): Promise<
+  | { ok: true; session: ActiveStudySession }
+  | { ok: false; statusCode: number; code: string; message: string }
+> {
+  let session = activeStudySessions.get(sessionId);
+
+  if (!session && sessionToken) {
+    const verified = verifySessionToken(sessionToken);
+    if (verified && verified.sessionId === sessionId && verified.userId === userId) {
+      const [inv, card] = await Promise.all([
+        prisma.userInventory.findUnique({
+          where: { userId_cardId: { userId, cardId: verified.cardId } },
+          select: { aiContent: true },
+        }),
+        prisma.wikiCard.findUnique({
+          where: { id: verified.cardId },
+          select: { aiContent: true },
+        }),
+      ]);
+      const rawContent = inv?.aiContent || card?.aiContent;
+      if (rawContent && rawContent !== "Chưa generate") {
+        try {
+          const parsed = JSON.parse(rawContent) as StudyDataPayload;
+          const existingAfterAwait = activeStudySessions.get(sessionId);
+          if (existingAfterAwait) {
+            session = existingAfterAwait;
+          } else {
+            session = {
+              sessionId,
+              userId,
+              cardId: verified.cardId,
+              studyData: parsed,
+              submitted: false,
+              checkedAnswers: {},
+              createdAt: new Date(),
+              expiresAt: new Date(Date.now() + 2 * 60 * 60 * 1000),
+            };
+            activeStudySessions.set(sessionId, session);
+          }
+        } catch {}
+      }
+    }
+  }
+
+  if (!session) {
+    return {
+      ok: false,
+      statusCode: 404,
+      code: "SESSION_NOT_FOUND",
+      message: "Phiên làm bài không tồn tại hoặc đã hết hạn!",
+    };
+  }
+
+  if (session.userId !== userId) {
+    return {
+      ok: false,
+      statusCode: 403,
+      code: "FORBIDDEN",
+      message: "Bạn không có quyền truy cập phiên làm bài này!",
+    };
+  }
+
+  if (session.submitted) {
+    return {
+      ok: false,
+      statusCode: 400,
+      code: "ALREADY_SUBMITTED",
+      message: "Phiên làm bài này đã được nộp trước đó!",
+    };
+  }
+
+  if (lockForSubmit) {
+    session.submitted = true;
+  }
+
+  return { ok: true, session };
+}
+
+// Kiểm tra & Tự động bơm đầy năng lượng AI nếu qua ngày mới (theo UTC+7, bảo toàn năng lượng thưởng vượt trần)
+async function ensureDailyEnergyRefill(user: {
+  id: string;
+  aiTokens: number;
+  level: number;
+  isPro: boolean;
+  premiumExpiresAt?: Date | null;
+  lastDailyCoinGrant?: Date | null;
+}): Promise<number> {
+  let currentEnergy = user.aiTokens || 0;
+  const now = new Date();
+  const todayUtc = getVnTodayUtcDate(now);
+  const lastGrantUtc = user.lastDailyCoinGrant
+    ? getVnTodayUtcDate(new Date(user.lastDailyCoinGrant))
+    : null;
+
+  const effectiveIsPro =
+    Boolean(user.isPro) &&
+    (!user.premiumExpiresAt || new Date(user.premiumExpiresAt) >= now);
+
+  if (!lastGrantUtc || todayUtc.getTime() !== lastGrantUtc.getTime()) {
+    const maxEnergy = getMaxEnergy(user.level || 1, effectiveIsPro);
+    currentEnergy = Math.max(currentEnergy, maxEnergy);
     await prisma.user.update({
       where: { id: user.id },
       data: { aiTokens: currentEnergy, lastDailyCoinGrant: now },
@@ -193,6 +356,7 @@ export async function getWikiStudyCardService(userId: string, cardId: number) {
         isCompleted: true,
         acquiredAt: true,
         canShareCount: true,
+        aiContent: true,
       },
     });
 
@@ -242,8 +406,9 @@ export async function getWikiStudyCardService(userId: string, cardId: number) {
           rarity: card.rarity,
           imageUrl: card.imageUrl,
           wikiUrl: card.wikiUrl,
+          contentText: card.contentText,
           totalStars: card.totalStars,
-          awakenedStars: card.awakenedStars,
+          awakenedStars: inventory.currentStar,
         },
         inventory: {
           id: inventory.id,
@@ -327,6 +492,7 @@ export async function generateWikiStudyService(
         id: true,
         level: true,
         isPro: true,
+        premiumExpiresAt: true,
         aiTokens: true,
         lastDailyCoinGrant: true,
         targetLanguage: true,
@@ -343,8 +509,11 @@ export async function generateWikiStudyService(
     }
 
     const currentEnergy = await ensureDailyEnergyRefill(user);
-    const aiCost = user.isPro ? 7 : 10;
-    const maxEnergy = getMaxEnergy(user.level, user.isPro);
+    const effectiveIsPro =
+      Boolean(user.isPro) &&
+      (!user.premiumExpiresAt || new Date(user.premiumExpiresAt) >= new Date());
+    const aiCost = effectiveIsPro ? 7 : 10;
+    const maxEnergy = getMaxEnergy(user.level, effectiveIsPro);
 
     if (currentEnergy < aiCost) {
       return {
@@ -549,47 +718,78 @@ export async function generateWikiStudyService(
 
     const newVocabsCount = studyData.vocabularies?.length || 0;
 
-    // 6. Transaction trừ năng lượng và lưu trữ nội dung
-    await prisma.$transaction([
-      prisma.wikiCard.update({
-        where: { id: cardId },
-        data: { aiContent: JSON.stringify(studyData) },
-      }),
-      prisma.user.update({
-        where: { id: userId },
+    // 6. Transaction trừ năng lượng nguyên tử (check aiTokens >= aiCost) và lưu bài học riêng cho user
+    const txGenResult = await prisma.$transaction(async (tx) => {
+      const debitGuard = await tx.user.updateMany({
+        where: { id: userId, aiTokens: { gte: aiCost } },
         data: { aiTokens: { decrement: aiCost } },
-      }),
-      prisma.userStats.upsert({
-        where: { userId },
-        update: {
-          totalAiEnergySpent: { increment: aiCost },
-          learnedWordsCount: { increment: newVocabsCount },
-        },
-        create: {
-          userId,
-          totalAiEnergySpent: aiCost,
-          learnedWordsCount: newVocabsCount,
-        },
-      }),
-    ]);
+      });
+      if (debitGuard.count !== 1) {
+        return { ok: false as const };
+      }
 
-    // Upsert Vocabulary
+      const [updatedUser] = await Promise.all([
+        tx.user.findUnique({
+          where: { id: userId },
+          select: { aiTokens: true },
+        }),
+        tx.userInventory.update({
+          where: { id: inventory.id },
+          data: { aiContent: JSON.stringify(studyData) },
+        }),
+        tx.userStats.upsert({
+          where: { userId },
+          update: {
+            totalAiEnergySpent: { increment: aiCost },
+            learnedWordsCount: { increment: newVocabsCount },
+          },
+          create: {
+            userId,
+            totalAiEnergySpent: aiCost,
+            learnedWordsCount: newVocabsCount,
+          },
+        }),
+      ]);
+
+      return {
+        ok: true as const,
+        remainingEnergy: updatedUser?.aiTokens ?? Math.max(0, currentEnergy - aiCost),
+      };
+    });
+
+    if (!txGenResult.ok) {
+      return {
+        success: false,
+        statusCode: 400,
+        error: {
+          code: "INSUFFICIENT_ENERGY",
+          message: `Bạn cần ${aiCost} Năng lượng để tạo bài học. (Hiện tại: ${currentEnergy}/${maxEnergy})`,
+        },
+      };
+    }
+
+    // Upsert Vocabulary (chỉ cập nhật khi cùng ngôn ngữ để tránh ghi đè ngôn ngữ của user khác)
     if (studyData.vocabularies && Array.isArray(studyData.vocabularies)) {
+      const vocabLang = targetLang;
       await Promise.all(
         studyData.vocabularies.map(async (v) => {
+          const itemLang = v.language || vocabLang;
           const existing = await prisma.vocabulary.findFirst({
             where: { cardId, word: v.word },
           });
           if (existing) {
-            return prisma.vocabulary.update({
-              where: { id: existing.id },
-              data: {
-                meaning: v.meaning,
-                pos: v.pos,
-                englishDesc: v.englishDesc,
-                language: v.language || targetLang,
-              },
-            });
+            if ((existing.language || "").toLowerCase() === itemLang.toLowerCase()) {
+              return prisma.vocabulary.update({
+                where: { id: existing.id },
+                data: {
+                  meaning: v.meaning,
+                  pos: v.pos,
+                  englishDesc: v.englishDesc,
+                  language: itemLang,
+                },
+              });
+            }
+            return existing;
           } else {
             return prisma.vocabulary.create({
               data: {
@@ -598,7 +798,7 @@ export async function generateWikiStudyService(
                 pos: v.pos,
                 meaning: v.meaning,
                 englishDesc: v.englishDesc,
-                language: v.language || targetLang,
+                language: itemLang,
               },
             });
           }
@@ -616,6 +816,7 @@ export async function generateWikiStudyService(
       cardId,
       studyData,
       submitted: false,
+      checkedAnswers: {},
       createdAt: new Date(),
       expiresAt: new Date(Date.now() + 2 * 60 * 60 * 1000), // 2 giờ
     });
@@ -643,14 +844,14 @@ export async function generateWikiStudyService(
           title: card.title,
           rarity: card.rarity,
           totalStars: card.totalStars,
-          awakenedStars: card.awakenedStars,
+          awakenedStars: inventory.currentStar,
         },
         timeLimit,
         simplifiedText: studyData.simplifiedText,
         vocabularies: studyData.vocabularies,
         quizzes: clientQuizzes,
         aiEnergySpent: aiCost,
-        remainingEnergy: currentEnergy - aiCost,
+        remainingEnergy: txGenResult.remainingEnergy,
       },
     };
   } catch (error: any) {
@@ -659,6 +860,97 @@ export async function generateWikiStudyService(
       success: false,
       statusCode: 500,
       error: { code: "SERVER_ERROR", message: error.message || "Lỗi máy chủ khi sinh bài học AI!" },
+    };
+  }
+}
+
+/**
+ * B2. Kiểm tra 1 câu hỏi đơn lẻ (dùng cho nút "Xác nhận" trên Web mà không lộ đáp án trước)
+ */
+export async function verifyWikiStudyQuestionService(
+  userId: string,
+  input: {
+    sessionId: string;
+    sessionToken?: string;
+    questionIndex: number;
+    answer: string | number;
+  }
+) {
+  try {
+    const { sessionId, sessionToken, questionIndex, answer } = input;
+    if (!sessionId || !Number.isInteger(questionIndex) || questionIndex < 0) {
+      return {
+        success: false,
+        statusCode: 400,
+        error: { code: "INVALID_INPUT", message: "Thông tin kiểm tra câu hỏi không hợp lệ!" },
+      };
+    }
+
+    if (answer === null || answer === undefined || String(answer).trim() === "") {
+      return {
+        success: false,
+        statusCode: 400,
+        error: { code: "MISSING_ANSWER", message: "Vui lòng chọn hoặc nhập câu trả lời!" },
+      };
+    }
+
+    const resolved = await resolveActiveStudySession(userId, sessionId, sessionToken);
+    if (!resolved.ok) {
+      return {
+        success: false,
+        statusCode: resolved.statusCode,
+        error: { code: resolved.code, message: resolved.message },
+      };
+    }
+
+    const session = resolved.session;
+    const quiz = session.studyData.quizzes[questionIndex];
+    if (!quiz) {
+      return {
+        success: false,
+        statusCode: 404,
+        error: { code: "QUESTION_NOT_FOUND", message: "Câu hỏi không tồn tại trong phiên làm bài!" },
+      };
+    }
+
+    if (!session.checkedAnswers) {
+      session.checkedAnswers = {};
+    }
+
+    // Nếu câu hỏi đã được xác nhận trước đó, trả lại kết quả đã khóa để chống thử lại nhiều lần
+    const existing = session.checkedAnswers[questionIndex];
+    if (existing) {
+      return {
+        success: true,
+        statusCode: 200,
+        data: existing,
+      };
+    }
+
+    const graded = gradeSingleWikiQuestion(quiz, answer);
+    const snapshot: CheckedQuestionSnapshot = {
+      index: questionIndex,
+      userAnswerText: graded.userAnswerText,
+      isCorrect: graded.isCorrect,
+      correctAnswers: quiz.correctAnswers,
+      explanation: quiz.explanation,
+    };
+    session.checkedAnswers[questionIndex] = snapshot;
+
+    return {
+      success: true,
+      statusCode: 200,
+      data: snapshot,
+    };
+  } catch (error: unknown) {
+    console.error("verifyWikiStudyQuestionService error:", error);
+    return {
+      success: false,
+      statusCode: 500,
+      error: {
+        code: "SERVER_ERROR",
+        message: error instanceof Error ? error.message : "Lỗi máy chủ khi kiểm tra câu hỏi!",
+      },
     };
   }
 }
@@ -673,10 +965,12 @@ export async function finishWikiStudyService(
     sessionToken?: string;
     answers: (string | number)[];
     cardId?: number;
+    isTimeout?: boolean;
   }
 ) {
+  let lockedSession: ActiveStudySession | null = null;
   try {
-    const { sessionId, sessionToken, answers, cardId: fallbackCardId } = input;
+    const { sessionId, sessionToken, answers } = input;
 
     if (!sessionId || !answers || !Array.isArray(answers)) {
       return {
@@ -686,261 +980,300 @@ export async function finishWikiStudyService(
       };
     }
 
-    // 1. Xác thực session
-    let session = activeStudySessions.get(sessionId);
-
-    // Fallback nếu server restart hoặc session token hợp lệ
-    if (!session && sessionToken) {
-      const verified = verifySessionToken(sessionToken);
-      if (verified && verified.sessionId === sessionId && verified.userId === userId) {
-        const card = await prisma.wikiCard.findUnique({ where: { id: verified.cardId } });
-        if (card && card.aiContent) {
-          try {
-            const parsed = JSON.parse(card.aiContent);
-            session = {
-              sessionId,
-              userId,
-              cardId: verified.cardId,
-              studyData: parsed,
-              submitted: false,
-              createdAt: new Date(),
-              expiresAt: new Date(Date.now() + 2 * 60 * 60 * 1000),
-            };
-            activeStudySessions.set(sessionId, session);
-          } catch {}
-        }
-      }
-    }
-
-    if (!session) {
+    const resolved = await resolveActiveStudySession(userId, sessionId, sessionToken, true);
+    if (!resolved.ok) {
       return {
         success: false,
-        statusCode: 404,
-        error: { code: "SESSION_NOT_FOUND", message: "Phiên làm bài không tồn tại hoặc đã hết hạn!" },
+        statusCode: resolved.statusCode,
+        error: { code: resolved.code, message: resolved.message },
       };
     }
 
-    if (session.userId !== userId) {
-      return {
-        success: false,
-        statusCode: 403,
-        error: { code: "FORBIDDEN", message: "Bạn không có quyền nộp bài cho phiên làm bài này!" },
-      };
-    }
-
-    // Chống submit trùng
-    if (session.submitted) {
-      return {
-        success: false,
-        statusCode: 400,
-        error: { code: "ALREADY_SUBMITTED", message: "Phiên làm bài này đã được nộp trước đó!" },
-      };
-    }
+    const session = resolved.session;
+    lockedSession = session;
 
     const { cardId, studyData } = session;
     const totalQuizzes = studyData.quizzes.length;
 
-    // 2. Chấm điểm server-side
+    // 2. Chấm điểm server-side (ưu tiên đáp án đã khóa khi bấm Xác nhận từng câu)
     let score = 0;
     const gradedQuizzes: any[] = [];
     const formattedUserAnswers: string[] = [];
 
     for (let i = 0; i < totalQuizzes; i++) {
       const quiz = studyData.quizzes[i];
-      const ans = answers[i];
-      const isMultiple = ["multiple_choice", "guess_meaning", "true_false", "main_idea", "inference"].includes(
-        quiz.type
-      );
+      const lockedCheck = session.checkedAnswers?.[i];
+      const graded = lockedCheck
+        ? { userAnswerText: lockedCheck.userAnswerText, isCorrect: lockedCheck.isCorrect }
+        : gradeSingleWikiQuestion(quiz, answers[i]);
 
-      let userAnsText = "";
-      if (typeof ans === "number" && isMultiple && quiz.options[ans] !== undefined) {
-        userAnsText = String(quiz.options[ans]);
-      } else if (ans !== null && ans !== undefined) {
-        userAnsText = String(ans);
-      }
-
-      formattedUserAnswers.push(userAnsText);
-
-      const isCorrect = quiz.correctAnswers.some(
-        (a: string) => String(a).trim().toLowerCase() === userAnsText.trim().toLowerCase()
-      );
-
-      if (isCorrect) score++;
+      formattedUserAnswers.push(graded.userAnswerText);
+      if (graded.isCorrect) score++;
 
       gradedQuizzes.push({
         index: i,
         type: quiz.type,
         question: quiz.question,
         options: quiz.options,
-        userAnswer: userAnsText,
+        userAnswer: graded.userAnswerText,
         correctAnswers: quiz.correctAnswers,
-        isCorrect,
+        isCorrect: graded.isCorrect,
         explanation: quiz.explanation,
       });
     }
 
     const isPass = score >= Math.ceil(totalQuizzes / 2);
 
-    // 3. Xử lý Thức tỉnh sao & Phần thưởng
-    const card = await prisma.wikiCard.findUnique({ where: { id: cardId } });
-    if (!card) {
+    // 3-7. Thực thi nguyên tử cập nhật sao, EXP/Xu/Level, Streak, Thống kê và Attempt trong 1 transaction
+    const txFinish = await prisma.$transaction(
+      async (tx) => {
+        const rawCapable = tx as Prisma.TransactionClient & {
+          $queryRaw?: (strings: TemplateStringsArray, ...values: unknown[]) => Promise<unknown>;
+        };
+        if (typeof rawCapable.$queryRaw === "function") {
+          await rawCapable.$queryRaw`SELECT id FROM users WITH (UPDLOCK, ROWLOCK) WHERE id = ${userId}`;
+        }
+
+        // Chống replay sessionId ngay cả khi server restart / cache RAM bị xóa
+        const existingSessionAttempt = await tx.wikiQuizAttempt.findFirst({
+          where: {
+            userId,
+            cardId,
+            lessonSnapshot: { contains: `"sessionId":"${sessionId}"` },
+          },
+          select: { id: true },
+        });
+        if (existingSessionAttempt) {
+          return {
+            ok: false as const,
+            statusCode: 400,
+            error: { code: "ALREADY_SUBMITTED", message: "Phiên làm bài này đã được nộp trước đó!" },
+          };
+        }
+
+        const card = await tx.wikiCard.findUnique({ where: { id: cardId } });
+        if (!card) {
+          return {
+            ok: false as const,
+            statusCode: 404,
+            error: { code: "CARD_NOT_FOUND", message: "Thẻ bài không tồn tại!" },
+          };
+        }
+
+        const inventory = await tx.userInventory.findUnique({
+          where: { userId_cardId: { userId, cardId } },
+        });
+
+        if (!inventory) {
+          return {
+            ok: false as const,
+            statusCode: 403,
+            error: { code: "CARD_NOT_OWNED", message: "Bạn chưa sở hữu thẻ bài này trong bộ sưu tập!" },
+          };
+        }
+
+        let invStar = inventory.currentStar || 0;
+        let isLostStar = false;
+        let baseGainedCoins = 0;
+
+        if (isPass) {
+          // Đậu: Tăng sao per-user trên UserInventory (nếu chưa max)
+          if (inventory.currentStar < card.totalStars) {
+            const nextStar = inventory.currentStar + 1;
+            await tx.userInventory.update({
+              where: { id: inventory.id },
+              data: {
+                currentStar: nextStar,
+                isCompleted: nextStar >= card.totalStars,
+              },
+            });
+            invStar = nextStar;
+            baseGainedCoins = 10;
+          }
+        } else {
+          // Trượt: Trừ 1 sao per-user trên UserInventory (nếu đã có sao)
+          if (inventory.currentStar > 0) {
+            const nextStar = inventory.currentStar - 1;
+            await tx.userInventory.update({
+              where: { id: inventory.id },
+              data: {
+                currentStar: nextStar,
+                isCompleted: false,
+              },
+            });
+            invStar = nextStar;
+            isLostStar = true;
+          }
+        }
+        const currentAwakened = invStar;
+
+        // 4. Cộng XP & Tiền thưởng trong cùng transaction
+        const baseExpGained = score * 10;
+        const rewardResult = await applyExpAndRewardsInTx(
+          tx,
+          userId,
+          baseExpGained,
+          baseGainedCoins
+        );
+
+        // 5. Cập nhật chuỗi Streak (chuẩn UTC+7 & hỗ trợ streakFreezes)
+        const user = await tx.user.findUnique({
+          where: { id: userId },
+          select: {
+            currentStreak: true,
+            highestStreak: true,
+            lastStudyDate: true,
+            streakFreezes: true,
+          },
+        });
+        const now = new Date();
+        const today = getVnTodayUtcDate(now);
+        const lastStudy = user?.lastStudyDate ? new Date(user.lastStudyDate) : null;
+
+        let newStreak = user?.currentStreak || 0;
+        let newHighestStreak = user?.highestStreak || 0;
+        let freezes = user?.streakFreezes || 0;
+        let updateStreakData: Record<string, unknown> = {};
+
+        if (!lastStudy) {
+          newStreak = 1;
+          newHighestStreak = Math.max(1, newHighestStreak);
+          updateStreakData = { currentStreak: 1, highestStreak: newHighestStreak, lastStudyDate: now };
+        } else {
+          const lastStudyDay = getVnTodayUtcDate(lastStudy);
+          const diffDays = Math.floor((today.getTime() - lastStudyDay.getTime()) / (1000 * 60 * 60 * 24));
+
+          if (diffDays === 1) {
+            newStreak += 1;
+            if (newStreak > newHighestStreak) newHighestStreak = newStreak;
+            updateStreakData = { currentStreak: newStreak, highestStreak: newHighestStreak, lastStudyDate: now };
+          } else if (diffDays > 1) {
+            if (freezes > 0) {
+              freezes -= 1;
+              newStreak += 1;
+              if (newStreak > newHighestStreak) newHighestStreak = newStreak;
+              updateStreakData = {
+                currentStreak: newStreak,
+                highestStreak: newHighestStreak,
+                streakFreezes: freezes,
+                lastStudyDate: now,
+              };
+            } else {
+              newStreak = 1;
+              updateStreakData = { currentStreak: 1, lastStudyDate: now };
+            }
+          } else {
+            updateStreakData = { lastStudyDate: now };
+          }
+        }
+
+        const updatedUser = await tx.user.update({
+          where: { id: userId },
+          data: updateStreakData,
+          select: {
+            xp: true,
+            level: true,
+            freeCoins: true,
+            premiumCoins: true,
+            aiTokens: true,
+            currentStreak: true,
+            highestStreak: true,
+            streakFreezes: true,
+            lastStudyDate: true,
+            lastDailyCoinGrant: true,
+            isPro: true,
+          },
+        });
+
+        // 6. Cập nhật DailyStat & UserStats (chuẩn ngày Asia/Ho_Chi_Minh)
+        const todayForDB = getVnTodayUtcDate(now);
+        await tx.dailyStat.upsert({
+          where: { userId_date: { userId, date: todayForDB } },
+          update: {
+            xpGained: { increment: rewardResult.finalExp },
+            correctAnswers: { increment: score },
+            quizAttempts: { increment: totalQuizzes },
+          },
+          create: {
+            userId,
+            date: todayForDB,
+            xpGained: rewardResult.finalExp,
+            studySeconds: 0,
+            correctAnswers: score,
+            quizAttempts: totalQuizzes,
+          },
+        });
+
+        await tx.userStats.upsert({
+          where: { userId },
+          update: {
+            correctQuizAnswers: { increment: score },
+            totalQuizAttempts: { increment: totalQuizzes },
+          },
+          create: {
+            userId,
+            correctQuizAnswers: score,
+            totalQuizAttempts: totalQuizzes,
+          },
+        });
+
+        // 7. Lưu WikiQuizAttempt với snapshot nguyên bản (kèm durationMs cho thành tựu)
+        const durationMs = Math.max(0, now.getTime() - new Date(session.createdAt).getTime());
+        const lessonSnapshotData = {
+          ...studyData,
+          sessionId,
+          gradedQuizzes,
+          isRescued: false,
+          durationMs,
+          isTimeout: Boolean(input.isTimeout),
+        };
+
+        const attempt = await tx.wikiQuizAttempt.create({
+          data: {
+            userId,
+            cardId,
+            score,
+            correctCount: score,
+            totalQuizzes,
+            userAnswers: JSON.stringify(formattedUserAnswers),
+            lessonSnapshot: JSON.stringify(lessonSnapshotData),
+          },
+        });
+
+        return {
+          ok: true as const,
+          attempt,
+          rewardResult,
+          currentAwakened,
+          invStar,
+          isLostStar,
+          newStreak,
+          updatedUser,
+        };
+      },
+      { maxWait: 10000, timeout: 20000 }
+    );
+
+    if (!txFinish.ok) {
+      if (lockedSession && !lockedSession.attemptId) {
+        lockedSession.submitted = false;
+      }
       return {
         success: false,
-        statusCode: 404,
-        error: { code: "CARD_NOT_FOUND", message: "Thẻ bài không tồn tại!" },
+        statusCode: txFinish.statusCode,
+        error: txFinish.error,
       };
     }
 
-    const inventory = await prisma.userInventory.findUnique({
-      where: { userId_cardId: { userId, cardId } },
-    });
-
-    let currentAwakened = card.awakenedStars;
-    let invStar = inventory?.currentStar || 0;
-    let isLostStar = false;
-    let baseGainedCoins = 0;
-
-    if (isPass) {
-      // Đậu: Tăng sao (nếu chưa max)
-      if (card.awakenedStars < card.totalStars) {
-        const updatedCard = await prisma.wikiCard.update({
-          where: { id: cardId },
-          data: { awakenedStars: { increment: 1 } },
-        });
-        currentAwakened = updatedCard.awakenedStars;
-        baseGainedCoins = 10;
-      }
-      if (inventory && inventory.currentStar < card.totalStars) {
-        const nextStar = inventory.currentStar + 1;
-        await prisma.userInventory.update({
-          where: { id: inventory.id },
-          data: {
-            currentStar: nextStar,
-            isCompleted: nextStar >= card.totalStars,
-          },
-        });
-        invStar = nextStar;
-      }
-    } else {
-      // Trượt: Trừ 1 sao (nếu đã có sao)
-      if (card.awakenedStars > 0) {
-        const updatedCard = await prisma.wikiCard.update({
-          where: { id: cardId },
-          data: { awakenedStars: { decrement: 1 } },
-        });
-        currentAwakened = updatedCard.awakenedStars;
-        isLostStar = true;
-      }
-      if (inventory && inventory.currentStar > 0) {
-        const nextStar = inventory.currentStar - 1;
-        await prisma.userInventory.update({
-          where: { id: inventory.id },
-          data: {
-            currentStar: nextStar,
-            isCompleted: false,
-          },
-        });
-        invStar = nextStar;
-      }
-    }
-
-    // 4. Cộng XP & Tiền thưởng
-    const baseExpGained = score * 10;
-    const rewardResult = await addExpAndRewards(userId, baseExpGained, baseGainedCoins);
-
-    if (!rewardResult.success) {
-      return {
-        success: false,
-        statusCode: 500,
-        error: { code: "LEVELING_ERROR", message: "Lỗi trong quá trình tính toán Level và XP!" },
-      };
-    }
-
-    // 5. Cập nhật chuỗi Streak
-    const user = await prisma.user.findUnique({ where: { id: userId } });
-    const now = new Date();
-    const today = new Date(now.getFullYear(), now.getMonth(), now.getDate());
-    const lastStudy = user?.lastStudyDate ? new Date(user.lastStudyDate) : null;
-
-    let newStreak = user?.currentStreak || 0;
-    let newHighestStreak = user?.highestStreak || 0;
-    let updateStreakData: any = {};
-
-    if (!lastStudy) {
-      newStreak = 1;
-      newHighestStreak = 1;
-      updateStreakData = { currentStreak: 1, highestStreak: 1, lastStudyDate: now };
-    } else {
-      const lastStudyDay = new Date(lastStudy.getFullYear(), lastStudy.getMonth(), lastStudy.getDate());
-      const diffTime = today.getTime() - lastStudyDay.getTime();
-      const diffDays = Math.ceil(diffTime / (1000 * 60 * 60 * 24));
-
-      if (diffDays === 1) {
-        newStreak += 1;
-        if (newStreak > newHighestStreak) newHighestStreak = newStreak;
-        updateStreakData = { currentStreak: newStreak, highestStreak: newHighestStreak, lastStudyDate: now };
-      } else if (diffDays > 1) {
-        updateStreakData = { currentStreak: 1, lastStudyDate: now };
-      } else {
-        updateStreakData = { lastStudyDate: now };
-      }
-    }
-
-    await prisma.user.update({
-      where: { id: userId },
-      data: updateStreakData,
-    });
-
-    // 6. Cập nhật DailyStat & UserStats
-    const todayForDB = new Date(Date.UTC(now.getFullYear(), now.getMonth(), now.getDate()));
-    await prisma.dailyStat.upsert({
-      where: { userId_date: { userId, date: todayForDB } },
-      update: {
-        xpGained: { increment: rewardResult.finalExp },
-        correctAnswers: { increment: score },
-        quizAttempts: { increment: totalQuizzes },
-      },
-      create: {
-        userId,
-        date: todayForDB,
-        xpGained: rewardResult.finalExp,
-        studySeconds: 0,
-        correctAnswers: score,
-        quizAttempts: totalQuizzes,
-      },
-    });
-
-    await prisma.userStats.upsert({
-      where: { userId },
-      update: {
-        correctQuizAnswers: { increment: score },
-        totalQuizAttempts: { increment: totalQuizzes },
-      },
-      create: {
-        userId,
-        correctQuizAnswers: score,
-        totalQuizAttempts: totalQuizzes,
-      },
-    });
-
-    // 7. Lưu WikiQuizAttempt với snapshot nguyên bản
-    const lessonSnapshotData = {
-      ...studyData,
-      gradedQuizzes,
-      isRescued: false,
-    };
-
-    const attempt = await prisma.wikiQuizAttempt.create({
-      data: {
-        userId,
-        cardId,
-        score,
-        correctCount: score,
-        totalQuizzes,
-        userAnswers: JSON.stringify(formattedUserAnswers),
-        lessonSnapshot: JSON.stringify(lessonSnapshotData),
-      },
-    });
+    const {
+      attempt,
+      rewardResult,
+      currentAwakened,
+      invStar,
+      isLostStar,
+      newStreak,
+      updatedUser,
+    } = txFinish;
 
     // 8. Đánh dấu session đã submit hoàn tất (chống nộp lại)
     session.submitted = true;
@@ -968,10 +1301,14 @@ export async function finishWikiStudyService(
         leveledUp: rewardResult.hasLeveledUp,
         newLevel: rewardResult.newLevel,
         currentStreak: newStreak,
+        userStats: updatedUser,
         quizzes: gradedQuizzes,
       },
     };
   } catch (error: any) {
+    if (lockedSession && !lockedSession.attemptId) {
+      lockedSession.submitted = false;
+    }
     console.error("finishWikiStudyService error:", error);
     return {
       success: false,
@@ -1045,87 +1382,146 @@ export async function keepWikiCardStarService(userId: string, attemptId: number)
       };
     }
 
-    // 5. Kiểm tra số Xu của người dùng (50 Xu)
-    const user = await prisma.user.findUnique({ where: { id: userId } });
-    if (!user || user.freeCoins < 50) {
-      return {
-        success: false,
-        statusCode: 400,
-        error: {
-          code: "INSUFFICIENT_COINS",
-          message: `Bạn không đủ 50 Xu để giữ sao! (Hiện có: ${user?.freeCoins || 0} Xu)`,
-        },
-      };
-    }
-
-    // 6. Kiểm tra số sao của thẻ bài
-    const card = await prisma.wikiCard.findUnique({ where: { id: attempt.cardId } });
-    if (!card) {
-      return {
-        success: false,
-        statusCode: 404,
-        error: { code: "CARD_NOT_FOUND", message: "Thẻ bài không tồn tại!" },
-      };
-    }
-
-    if (card.awakenedStars >= card.totalStars) {
-      return {
-        success: false,
-        statusCode: 400,
-        error: { code: "MAX_STARS_REACHED", message: "Thẻ bài đã đạt số sao tối đa, không thể tăng thêm!" },
-      };
-    }
-
-    const inventory = await prisma.userInventory.findUnique({
-      where: { userId_cardId: { userId, cardId: attempt.cardId } },
-    });
-
     const SAVE_COST = 50;
 
-    // 7. Atomic Transaction: Trừ 50 Xu, Phục hồi +1 Sao, Cập nhật Snapshot & Thống kê
-    snapshot.isRescued = true;
-    snapshot.rescuedAt = new Date().toISOString();
-
-    const transactionOps: any[] = [
-      prisma.user.update({
-        where: { id: userId },
-        data: { freeCoins: { decrement: SAVE_COST } },
-      }),
-      prisma.wikiCard.update({
-        where: { id: attempt.cardId },
-        data: { awakenedStars: { increment: 1 } },
-      }),
-      prisma.wikiQuizAttempt.update({
+    // 5-7. Atomic Transaction: Khóa snapshot chống double rescue, trừ 50 Xu có điều kiện (>= 50), phục hồi +1 Sao
+    const txRescue = await prisma.$transaction(async (tx) => {
+      const freshAttempt = await tx.wikiQuizAttempt.findUnique({
         where: { id: attempt.id },
-        data: { lessonSnapshot: JSON.stringify(snapshot) },
-      }),
-      prisma.userStats.upsert({
-        where: { userId },
-        update: { totalCoinsSpent: { increment: SAVE_COST } },
-        create: { userId, totalCoinsSpent: SAVE_COST },
-      }),
-    ];
+        select: { id: true, userId: true, cardId: true, lessonSnapshot: true },
+      });
+      if (!freshAttempt || freshAttempt.userId !== userId) {
+        return {
+          ok: false as const,
+          statusCode: 404,
+          error: { code: "ATTEMPT_NOT_FOUND", message: "Không tìm thấy lượt thi tương ứng!" },
+        };
+      }
 
-    if (inventory) {
-      transactionOps.push(
-        prisma.userInventory.update({
+      let freshSnapshot: any = {};
+      if (freshAttempt.lessonSnapshot) {
+        try {
+          freshSnapshot = JSON.parse(freshAttempt.lessonSnapshot);
+        } catch {
+          freshSnapshot = {};
+        }
+      }
+      if (freshSnapshot.isRescued === true) {
+        return {
+          ok: false as const,
+          statusCode: 400,
+          error: { code: "ALREADY_RESCUED", message: "Lượt thi này đã được cứu sao trước đó, không thể dùng lại!" },
+        };
+      }
+
+      const card = await tx.wikiCard.findUnique({ where: { id: freshAttempt.cardId } });
+      if (!card) {
+        return {
+          ok: false as const,
+          statusCode: 404,
+          error: { code: "CARD_NOT_FOUND", message: "Thẻ bài không tồn tại!" },
+        };
+      }
+
+      const inventory = await tx.userInventory.findUnique({
+        where: { userId_cardId: { userId, cardId: freshAttempt.cardId } },
+      });
+      if (!inventory) {
+        return {
+          ok: false as const,
+          statusCode: 403,
+          error: { code: "CARD_NOT_OWNED", message: "Bạn chưa sở hữu thẻ bài này trong bộ sưu tập!" },
+        };
+      }
+      if (inventory.currentStar >= card.totalStars) {
+        return {
+          ok: false as const,
+          statusCode: 400,
+          error: { code: "MAX_STARS_REACHED", message: "Thẻ bài đã đạt số sao tối đa, không thể tăng thêm!" },
+        };
+      }
+
+      // CAS khóa lessonSnapshot để 2 request song song không cùng vượt qua kiểm tra isRescued
+      freshSnapshot.isRescued = true;
+      freshSnapshot.rescuedAt = new Date().toISOString();
+      const attemptGuard = await tx.wikiQuizAttempt.updateMany({
+        where: {
+          id: freshAttempt.id,
+          userId,
+          lessonSnapshot: freshAttempt.lessonSnapshot,
+        },
+        data: { lessonSnapshot: JSON.stringify(freshSnapshot) },
+      });
+      if (attemptGuard.count !== 1) {
+        return {
+          ok: false as const,
+          statusCode: 400,
+          error: { code: "ALREADY_RESCUED", message: "Lượt thi này đã được cứu sao trước đó, không thể dùng lại!" },
+        };
+      }
+
+      // Trừ 50 Xu nguyên tử (chống âm Xu)
+      const coinDebitGuard = await tx.user.updateMany({
+        where: { id: userId, freeCoins: { gte: SAVE_COST } },
+        data: { freeCoins: { decrement: SAVE_COST } },
+      });
+      if (coinDebitGuard.count !== 1) {
+        const currentUser = await tx.user.findUnique({
+          where: { id: userId },
+          select: { freeCoins: true },
+        });
+        throw new Error(`INSUFFICIENT_COINS:${currentUser?.freeCoins ?? 0}`);
+      }
+
+      const starGuard = await tx.userInventory.updateMany({
+        where: {
+          id: inventory.id,
+          userId,
+          currentStar: { lt: card.totalStars },
+        },
+        data: {
+          currentStar: { increment: 1 },
+          isCompleted: inventory.currentStar + 1 >= card.totalStars,
+        },
+      });
+      if (starGuard.count !== 1) {
+        throw new Error("MAX_STARS_REACHED");
+      }
+
+      const [updatedUser, updatedInv] = await Promise.all([
+        tx.user.findUnique({
+          where: { id: userId },
+          select: { freeCoins: true },
+        }),
+        tx.userInventory.findUnique({
           where: { id: inventory.id },
-          data: {
-            currentStar: { increment: 1 },
-            isCompleted: inventory.currentStar + 1 >= card.totalStars,
-          },
-        })
-      );
-    }
+          select: { currentStar: true },
+        }),
+        tx.userStats.upsert({
+          where: { userId },
+          update: { totalCoinsSpent: { increment: SAVE_COST } },
+          create: { userId, totalCoinsSpent: SAVE_COST },
+        }),
+      ]);
 
-    await prisma.$transaction(transactionOps);
+      return {
+        ok: true as const,
+        newCurrentStar: updatedInv?.currentStar ?? inventory.currentStar + 1,
+        remainingCoins: updatedUser?.freeCoins ?? 0,
+      };
+    });
+
+    if (!txRescue.ok) {
+      return {
+        success: false,
+        statusCode: txRescue.statusCode,
+        error: txRescue.error,
+      };
+    }
 
     try {
       revalidatePath("/", "layout");
     } catch {}
-
-    const newAwakenedStars = card.awakenedStars + 1;
-    const newCurrentStar = inventory ? inventory.currentStar + 1 : 0;
 
     return {
       success: true,
@@ -1133,13 +1529,31 @@ export async function keepWikiCardStarService(userId: string, attemptId: number)
       data: {
         attemptId: attempt.id,
         cardId: attempt.cardId,
-        newAwakenedStars,
-        currentStar: newCurrentStar,
-        remainingCoins: user.freeCoins - SAVE_COST,
+        newAwakenedStars: txRescue.newCurrentStar,
+        currentStar: txRescue.newCurrentStar,
+        remainingCoins: txRescue.remainingCoins,
         message: "Bảo vệ sao thành công! Đã phục hồi +1 Sao cho thẻ bài.",
       },
     };
   } catch (error: any) {
+    if (typeof error?.message === "string" && error.message.startsWith("INSUFFICIENT_COINS:")) {
+      const currentCoins = Number(error.message.split(":")[1] || 0);
+      return {
+        success: false,
+        statusCode: 400,
+        error: {
+          code: "INSUFFICIENT_COINS",
+          message: `Bạn không đủ 50 Xu để giữ sao! (Hiện có: ${currentCoins} Xu)`,
+        },
+      };
+    }
+    if (error?.message === "MAX_STARS_REACHED") {
+      return {
+        success: false,
+        statusCode: 400,
+        error: { code: "MAX_STARS_REACHED", message: "Thẻ bài đã đạt số sao tối đa, không thể tăng thêm!" },
+      };
+    }
     console.error("keepWikiCardStarService error:", error);
     return {
       success: false,

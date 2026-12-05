@@ -1,12 +1,12 @@
 // src/app/api/v1/settings/security/verify-otp/route.ts
 import { NextResponse } from "next/server";
-import { authenticateApiRequest } from "@/lib/api-auth";
+import { authenticateActiveApiRequest } from "@/lib/api-auth";
 import { verifySecurityOtpService } from "@/services/settings.service";
 import { prisma } from "@/lib/prisma";
 
 export async function POST(req: Request) {
   try {
-    const auth = authenticateApiRequest(req);
+    const auth = await authenticateActiveApiRequest(req);
     if (auth.errorResponse) return auth.errorResponse;
 
     const body = await req.json();

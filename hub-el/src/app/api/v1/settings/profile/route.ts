@@ -1,6 +1,6 @@
 // src/app/api/v1/settings/profile/route.ts
 import { NextResponse } from "next/server";
-import { authenticateApiRequest } from "@/lib/api-auth";
+import { authenticateActiveApiRequest } from "@/lib/api-auth";
 import {
   getUserSettingsProfileService,
   updatePersonalProfileService,
@@ -8,7 +8,7 @@ import {
 
 export async function GET(req: Request) {
   try {
-    const auth = authenticateApiRequest(req);
+    const auth = await authenticateActiveApiRequest(req);
     if (auth.errorResponse) return auth.errorResponse;
 
     const res = await getUserSettingsProfileService(auth.userId);
@@ -27,7 +27,7 @@ export async function GET(req: Request) {
 
 export async function PATCH(req: Request) {
   try {
-    const auth = authenticateApiRequest(req);
+    const auth = await authenticateActiveApiRequest(req);
     if (auth.errorResponse) return auth.errorResponse;
 
     const body = await req.json();
