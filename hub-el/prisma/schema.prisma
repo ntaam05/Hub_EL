@@ -77,6 +77,7 @@ model User {
   createdVideos    Video[]           @relation("VideoCreator") // Trỏ đến Bảng Video do user này nhập link
   progress         UserProgress[]                          // Trỏ đến Bảng Tiến độ xem video
   quizAttempts     QuizAttempt[]                           // Trỏ đến Bảng Lịch sử làm bài trắc nghiệm
+  quizSessions     QuizSession[]                           // Trỏ đến Bảng Phiên làm bài AI Quiz
   dailyGachas      DailyGacha[]                            // Trỏ đến Bảng Lịch sử những ngày quay thẻ
   achievements     UserAchievement[]                       // Trỏ đến Bảng Các huy hiệu đã nhận
   orders           Order[]                                 // Trỏ đến Bảng Lịch sử hóa đơn MoMo
@@ -87,6 +88,8 @@ model User {
   chatGroups       GroupMember[]                           // Trỏ đến Bảng Các nhóm chat đang tham gia
   wikiAttempts     WikiQuizAttempt[]                       // Trỏ đến Bảng Lịch sử làm bài thẻ Wiki
   dailyStats       DailyStat[]       @relation("UserDailyStats") // Trỏ đến Bảng Thống kê hàng ngày (Dùng cho Xếp hạng)
+  favoriteVideos   FavoriteVideo[]                         // Video đã lưu của người dùng
+  favoritePlaylists FavoritePlaylist[]                     // Khóa học/Playlist đã lưu của người dùng
 
   @@map("users") // Đặt tên bảng thực tế dưới CSDL là 'users'
 }
@@ -107,6 +110,7 @@ model UserStats {
 
   totalCoinsSpent     Int   @default(0)                   // Tổng Xu Gacha đã tiêu
   totalAiEnergySpent  Int   @default(0)                   // Tổng Năng lượng AI đã xài
+  consecutiveDupes    Int   @default(0)                   // Chuỗi thẻ trùng liên tiếp cho EGG_7 (ISS-15)
 
   user                User  @relation(fields: [userId], references: [id], onDelete: Cascade) // Xóa User -> Xóa Thống kê
   
@@ -134,7 +138,10 @@ model FavoriteVideo {
   thumbnailUrl String?
   createdAt    DateTime @default(now())
 
+  user         User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+
   @@unique([userId, videoId])
+  @@index([userId])
   @@map("favorite_videos")
 }
 
@@ -151,7 +158,10 @@ model FavoritePlaylist {
   videoIds     String   @default("")
   createdAt    DateTime @default(now())
 
+  user         User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+
   @@unique([userId, playlistId]) // Chống 1 user lưu 1 playlist 2 lần
+  @@index([userId])
   @@map("favorite_playlists")
 }
 
@@ -183,6 +193,7 @@ model Video {
   quizzes         Quiz[]                                 // Trỏ đến Bảng Câu hỏi trắc nghiệm
   progress        UserProgress[]                         // Trỏ đến Bảng Tiến độ xem của học viên
   attempts        QuizAttempt[]                          // Trỏ đến Bảng Lịch sử làm bài
+  quizSessions    QuizSession[]                          // Trỏ đến Bảng Phiên làm bài AI Quiz
   chatGroup       ChatGroup[]                             // Trỏ đến Box chat của video này
   
   @@map("videos")
@@ -247,6 +258,7 @@ model UserInventory {
   canShareCount  Int      @default(1)                   // Biến đếm: Số lần được share free (Mặc định 1)
   source         String   @default("GACHA")             // Nguồn thẻ: GACHA (Tự quay) hoặc SHARED (Được tặng)
   isCompleted    Boolean  @default(false)               // Cờ: True = Đã học full sao
+  aiContent      String?  @db.NVarChar(Max)             // Bài học AI cá nhân hóa theo từng user
   
   user           User     @relation(fields: [userId], references: [id], onDelete: Cascade)
   card           WikiCard @relation(fields: [cardId], references: [id], onDelete: Cascade)
@@ -270,6 +282,8 @@ model WikiQuizAttempt {
   user         User     @relation(fields: [userId], references: [id], onDelete: Cascade)
   card         WikiCard @relation(fields: [cardId], references: [id], onDelete: Cascade)
   
+  @@index([userId])
+  @@index([cardId])
   @@map("wiki_quiz_attempts")
 }
 
@@ -320,20 +334,54 @@ model UserProgress {
 }
 
 model QuizAttempt {
-  id           Int      @id @default(autoincrement()) // Khóa chính
-  userId       String                                    // Người thi
-  videoId      Int                                    // Thi bộ câu hỏi của video nào
-  score        Float                                  // Điểm số quy đổi
-  correctCount Int                                    // Số câu trả lời đúng
-  totalQuizzes Int                                    // Tổng số câu hỏi của bài thi
-  updatedAt    DateTime @default(now()) @updatedAt
-  questionsData String? @db.NVarChar(Max)
-  createdAt    DateTime @default(now())               // Thời gian nộp bài
-  
-  user         User     @relation(fields: [userId], references: [id], onDelete: NoAction, onUpdate: NoAction)
-  video        Video    @relation(fields: [videoId], references: [id], onDelete: NoAction, onUpdate: NoAction)
-  
+  id            Int          @id @default(autoincrement()) // Khóa chính
+  userId        String                                    // Người thi
+  videoId       Int                                    // Thi bộ câu hỏi của video nào
+  quizSessionId String?                                // Liên kết tùy chọn tới phiên QuizSession (giữ nguyên dữ liệu cũ NULL)
+  score         Float                                  // Điểm số quy đổi
+  correctCount  Int                                    // Số câu trả lời đúng
+  totalQuizzes  Int                                    // Tổng số câu hỏi của bài thi
+  updatedAt     DateTime     @default(now()) @updatedAt
+  questionsData String?      @db.NVarChar(Max)
+  createdAt     DateTime     @default(now())               // Thời gian nộp bài
+
+  user          User         @relation(fields: [userId], references: [id], onDelete: NoAction, onUpdate: NoAction)
+  video         Video        @relation(fields: [videoId], references: [id], onDelete: NoAction, onUpdate: NoAction)
+  quizSession   QuizSession? @relation(fields: [quizSessionId], references: [id], onDelete: NoAction, onUpdate: NoAction)
+
+  @@index([userId])
+  @@index([videoId])
+  @@index([quizSessionId])
   @@map("quiz_attempts")
+}
+
+model QuizSession {
+  id                  String        @id @default(cuid())
+  userId              String
+  videoId             Int?
+  youtubeVideoId      String        @db.NVarChar(100)
+  status              String        @default("ACTIVE") // ACTIVE, SUBMITTED, EXPIRED
+  mode                String        @default("STANDARD") // STANDARD, ADAPTIVE
+  targetCount         Int           @default(5)
+  currentDifficulty   Int           @default(2)
+  questionsJson       String        @default("[]") @db.NVarChar(Max)
+  verifiedAnswersJson String        @default("[]") @db.NVarChar(Max)
+  correctCount        Int           @default(0)
+  version             Int           @default(0)
+  expiresAt           DateTime
+  submittedAt         DateTime?
+  createdAt           DateTime      @default(now())
+  updatedAt           DateTime      @updatedAt
+
+  user                User          @relation(fields: [userId], references: [id], onDelete: NoAction, onUpdate: NoAction)
+  video               Video?        @relation(fields: [videoId], references: [id], onDelete: NoAction, onUpdate: NoAction)
+  quizAttempts        QuizAttempt[]
+
+  @@index([userId])
+  @@index([videoId])
+  @@index([status])
+  @@index([expiresAt])
+  @@map("quiz_sessions")
 }
 
 model DailyTask {
@@ -410,6 +458,10 @@ model ChatMessage {
   receiver        User?      @relation("ReceivedMessages", fields: [receiverId], references: [id], onDelete: NoAction, onUpdate: NoAction)
   group           ChatGroup? @relation(fields: [groupId], references: [id], onDelete: Cascade)
   
+  @@index([senderId])
+  @@index([receiverId])
+  @@index([groupId])
+  @@index([createdAt])
   @@map("chat_messages")
 }
 
@@ -496,6 +548,9 @@ model Order {
   plan        SubscriptionPlan? @relation(fields: [planId], references: [id], onDelete: NoAction)
   package     CoinPackage?      @relation(fields: [packageId], references: [id], onDelete: NoAction)
   
+  @@index([userId])
+  @@index([status])
+  @@index([createdAt])
   @@map("orders")
 }
 
@@ -509,6 +564,8 @@ model CoinTransaction {
   
   user         User     @relation(fields: [userId], references: [id], onDelete: NoAction)
   
+  @@index([userId])
+  @@index([createdAt])
   @@map("coin_transactions")
 }
 
@@ -555,13 +612,16 @@ model Session {
   @@map("sessions")
 }
 model VerificationCode {
-  id        Int      @id @default(autoincrement())
-  email     String
-  code      String   // Mã OTP 6 số
-  expiresAt DateTime // Thời gian hết hạn
-  createdAt DateTime @default(now())
+  id          Int       @id @default(autoincrement())
+  email       String
+  code        String    // Mã OTP 6 số
+  expiresAt   DateTime  // Thời gian hết hạn
+  attempts    Int       @default(0) // Số lần nhập sai OTP liên tiếp (ISS-20)
+  lockedUntil DateTime? // Thời điểm hết khóa OTP do nhập sai quá số lần (ISS-20)
+  createdAt   DateTime  @default(now())
 
   @@unique([email, code]) // Đảm bảo không trùng mã của cùng 1 email
+  @@index([email, createdAt])
   @@map("verification_codes")
 }
 
