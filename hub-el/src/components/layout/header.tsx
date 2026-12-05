@@ -18,6 +18,13 @@ import { cn } from "@/lib/utils";
 import LucianSearchBar from "./LucianSearchBar";
 
 import { checkEducationalVideoAction, getSearchSuggestionsAction, validateSearchQueryAction } from '@/actions/video/video';
+import { computeHeaderDisplayMetrics } from '@/lib/energy-display';
+import {
+  USER_SYNC_EVENTS,
+  applyUserProfileUpdate,
+  applyUserStatsUpdate,
+  type UserStatsUpdateDetail,
+} from '@/lib/user-sync-events';
 
 const HubElLogo = ({ className }: { className?: string }) => (
   <div className={cn("bg-blue-600 dark:bg-blue-500 transition-colors duration-500", className)}
@@ -30,31 +37,47 @@ export function Header() {
   const router = useRouter();
   
   const [cachedUser, setCachedUser] = useState<any>(session?.user || null);
+  const sessionUserRef = useRef(session?.user);
+  sessionUserRef.current = session?.user;
+  const notifTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   // 🚨 HỆ THỐNG THÔNG BÁO TÙY CHỈNH MỚI (THAY THẾ ALERT)
   const [notification, setNotification] = useState<{title?: string, msg: string, type: 'success' | 'error'} | null>(null);
   const showNotification = (msg: string, type: 'success' | 'error' = 'success', title?: string) => {
+      if (notifTimerRef.current) clearTimeout(notifTimerRef.current);
       setNotification({ title, msg, type });
       // Tự động tắt sau 4.5 giây
-      setTimeout(() => setNotification(null), 4500);
+      notifTimerRef.current = setTimeout(() => setNotification(null), 4500);
   };
 
   useEffect(() => {
+    return () => {
+      if (notifTimerRef.current) clearTimeout(notifTimerRef.current);
+    };
+  }, []);
+
+  useEffect(() => {
+    let active = true;
     if (session?.user?.id) {
-      if (!cachedUser) setCachedUser(session.user);
-      getFreshUserStatsAction(session.user.id).then((freshData) => {
-        if (freshData) {
-          setCachedUser((prev: any) => ({
-            ...prev,
-            ...session.user, 
-            ...freshData     
-          }));
-        }
-      });
+      setCachedUser((prev: any) => prev || sessionUserRef.current || null);
+      getFreshUserStatsAction().then((freshData) => {
+        if (!active || !freshData) return;
+        const currentSessionUser = sessionUserRef.current;
+        setCachedUser((prev: any) => ({
+          ...prev,
+          ...currentSessionUser,
+          ...freshData,
+          name: freshData.name || currentSessionUser?.name || prev?.name,
+          image: freshData.image || currentSessionUser?.image || prev?.image || null,
+        }));
+      }).catch(() => {});
     } else if (session === null) {
       setCachedUser(null);
     }
-  }, [session?.user?.id]);
+    return () => {
+      active = false;
+    };
+  }, [session?.user?.id, session]);
 
   const user = cachedUser || session?.user;
 
@@ -63,51 +86,24 @@ export function Header() {
 
   useEffect(() => {
     const handleStatsUpdate = (e: Event) => {
-      const customEvent = e as CustomEvent;
-      const { xpDelta = 0, coinsDelta = 0, energyCost = 0, energyDelta = 0, premiumCoinsDelta = 0, isPro } = customEvent.detail;
-      
-      setCachedUser((prev: any) => {
-        const baseUser = prev || session?.user || {};
-        
-        let newXp = (baseUser.xp || 0) + xpDelta;
-        let newLevel = baseUser.level || 1;
-        let reqXp = Math.floor(500 + Math.pow(newLevel, 2) * 20);
-
-        while (newXp >= reqXp) {
-          newXp -= reqXp;
-          newLevel += 1;
-          reqXp = Math.floor(500 + Math.pow(newLevel, 2) * 20);
-        }
-
-        const finalEnergyDelta = energyDelta !== 0 ? energyDelta : -energyCost;
-
-        return {
-          ...baseUser,
-          xp: newXp,
-          level: newLevel,
-          freeCoins: Math.max(0, (baseUser.freeCoins || 0) + coinsDelta),
-          premiumCoins: Math.max(0, (baseUser.premiumCoins || 0) + premiumCoinsDelta),
-          aiTokens: Math.max(0, (baseUser.aiTokens || 0) + finalEnergyDelta),
-          ...(isPro !== undefined ? { isPro } : {}) 
-        };
-      });
+      const detail = (e as CustomEvent<UserStatsUpdateDetail>).detail;
+      setCachedUser((prev: any) => applyUserStatsUpdate(prev || sessionUserRef.current || {}, detail));
     };
-    
-    window.addEventListener('updateUserStats', handleStatsUpdate);
-    return () => window.removeEventListener('updateUserStats', handleStatsUpdate);
-  }, [session?.user]);
 
-  useEffect(() => {
     const handleProfileUpdate = (e: Event) => {
-      const customEvent = e as CustomEvent;
-      setCachedUser((prev: any) => ({
-        ...prev,
-        ...customEvent.detail
-      }));
+      const detail = (e as CustomEvent<Record<string, unknown>>).detail || {};
+      if (detail.currentStreak !== undefined || detail.lastStudyDate !== undefined) {
+        setSimulatedStreak(null);
+      }
+      setCachedUser((prev: any) => applyUserProfileUpdate(prev || sessionUserRef.current || {}, detail));
     };
-    
-    window.addEventListener('updateUserProfile', handleProfileUpdate);
-    return () => window.removeEventListener('updateUserProfile', handleProfileUpdate);
+
+    window.addEventListener(USER_SYNC_EVENTS.STATS, handleStatsUpdate);
+    window.addEventListener(USER_SYNC_EVENTS.PROFILE, handleProfileUpdate);
+    return () => {
+      window.removeEventListener(USER_SYNC_EVENTS.STATS, handleStatsUpdate);
+      window.removeEventListener(USER_SYNC_EVENTS.PROFILE, handleProfileUpdate);
+    };
   }, []);
   
   useEffect(() => {
@@ -235,41 +231,16 @@ export function Header() {
     setIsCheckingLink(false);
   };
 
-  let displayLevel = user?.level || 1;
-  let displayXp = user?.xp || 0;
-  let reqXp = Math.floor(500 + Math.pow(displayLevel, 2) * 20);
-  let displayStreak = simulatedStreak !== null ? simulatedStreak : (user?.currentStreak || 0);
-  let displayEnergy = user?.aiTokens || 0;
-  let maxEnergy = 50; 
-  let isStudiedToday = simulatedStreak !== null; 
-  let diffDays = 0;
-
-  if (user) {
-    while (displayXp >= reqXp) {
-      displayXp -= reqXp; 
-      displayLevel += 1;  
-      reqXp = Math.floor(500 + Math.pow(displayLevel, 2) * 20); 
-    }
-
-    if (user.lastStudyDate) {
-      const today = new Date();
-      const lastDate = new Date(user.lastStudyDate);
-      const todayMidnight = new Date(today.getFullYear(), today.getMonth(), today.getDate()).getTime();
-      const lastMidnight = new Date(lastDate.getFullYear(), lastDate.getMonth(), lastDate.getDate()).getTime();
-      diffDays = (todayMidnight - lastMidnight) / (1000 * 60 * 60 * 24);
-      
-      if (simulatedStreak === null) isStudiedToday = diffDays === 0;
-      if (diffDays > 1 && displayStreak > 0 && (user.streakFreezes || 0) === 0 && simulatedStreak === null) {
-          displayStreak = 0;
-      }
-    }
-
-    const baseCap = 50 + (displayLevel - 1) * 5;
-    maxEnergy = user.isPro ? baseCap + 50 : baseCap; 
-    if (diffDays > 0 || displayEnergy === 0) displayEnergy = maxEnergy;
-  }
-  
-  const xpPercentage = user ? Math.min(100, Math.max(0, (displayXp / reqXp) * 100)) : 0;
+  const {
+    displayLevel,
+    displayXp,
+    reqXp,
+    displayStreak,
+    displayEnergy,
+    maxEnergy,
+    isStudiedToday,
+    xpPercentage,
+  } = computeHeaderDisplayMetrics(user, simulatedStreak);
 
   const [showMobileMenu, setShowMobileMenu] = useState(false);
   const [showStatsModal, setShowStatsModal] = useState(false);
@@ -306,7 +277,7 @@ export function Header() {
 
   return (
     <>
-      <header className="h-20 px-3 md:px-8 flex items-center bg-white/90 dark:bg-[#0f172a]/90 backdrop-blur-md shadow-sm border-b border-gray-200 dark:border-slate-800 shrink-0 z-30 sticky top-0 transition-colors">
+      <header className="h-20 px-2 sm:px-3 lg:px-8 flex items-center bg-white/90 dark:bg-[#0f172a]/90 backdrop-blur-md shadow-sm border-b border-gray-200 dark:border-slate-800 shrink-0 z-30 sticky top-0 transition-colors">
         
         {/* Khối thông báo */}
         {notification && (
@@ -353,12 +324,12 @@ export function Header() {
             </div>
           </div>
         ) : (
-          <div className="flex items-center justify-between w-full gap-2">
+          <div className="flex items-center justify-between w-full gap-1 sm:gap-2">
             
-            <div className="flex items-center gap-2 shrink-0">
+            <div className="flex items-center gap-1 sm:gap-2 shrink-0">
               <HubElLogo className="w-7 h-7 md:w-8 md:h-8" />
               <span className="font-semibold text-lg md:text-xl tracking-tight text-slate-900 dark:text-slate-100 truncate hidden sm:block">Hub-EL</span>
-              <button onClick={() => setIsMobileSearchOpen(true)} className="lg:hidden ml-1 p-2 bg-slate-100 dark:bg-slate-800/50 rounded-full text-slate-500 hover:text-blue-500 shadow-sm active:scale-95 transition-colors">
+              <button onClick={() => setIsMobileSearchOpen(true)} className="lg:hidden ml-0.5 sm:ml-1 p-1.5 sm:p-2 bg-slate-100 dark:bg-slate-800/50 rounded-full text-slate-500 hover:text-blue-500 shadow-sm active:scale-95 transition-colors">
                 <Search className="w-4 h-4" />
               </button>
             </div>
@@ -388,16 +359,16 @@ export function Header() {
               </div>
             </div>
 
-            <div className="flex items-center justify-end gap-1 md:gap-2 text-sm font-medium shrink-0">             
+            <div className="flex items-center justify-end gap-0.5 sm:gap-1 lg:gap-2 text-sm font-medium shrink-0">             
               {user ? (
                 <>
-                  <div className="flex items-center gap-1 md:gap-1.5">
+                  <div className="flex items-center gap-0.5 sm:gap-1 lg:gap-1.5">
                     <div className="relative" ref={desktopStreakRef}>
-                      <button onClick={() => setShowDesktopStreak(!showDesktopStreak)} className={`flex items-center gap-0.5 md:gap-1 px-1.5 md:px-2.5 py-1 md:py-1.5 rounded-lg md:rounded-xl border transition-all ${isStudiedToday ? 'bg-orange-500/10 text-orange-600 border-orange-200' : 'bg-slate-100 text-slate-500 border-slate-200 dark:bg-slate-800 dark:border-slate-700 dark:text-slate-300'}`}>
-                        <Flame className={`w-3.5 h-3.5 md:w-4 md:h-4 ${isStudiedToday ? 'text-orange-500' : 'text-slate-400'}`} /> 
+                      <button onClick={() => setShowDesktopStreak(!showDesktopStreak)} className={`flex items-center gap-0.5 lg:gap-1 px-1 sm:px-1.5 lg:px-2.5 py-1 lg:py-1.5 rounded-lg lg:rounded-xl border transition-all ${isStudiedToday ? 'bg-orange-500/10 text-orange-600 border-orange-200' : 'bg-slate-100 text-slate-500 border-slate-200 dark:bg-slate-800 dark:border-slate-700 dark:text-slate-300'}`}>
+                        <Flame className={`w-3 h-3 sm:w-3.5 sm:h-3.5 lg:w-4 lg:h-4 ${isStudiedToday ? 'text-orange-500' : 'text-slate-400'}`} /> 
                        <span 
                             key={displayStreak} 
-                            className={`font-black text-[11px] md:text-sm ${isStreakBumping ? 'text-white animate-in zoom-in-50 duration-300' : isStudiedToday ? 'text-orange-600 dark:text-orange-500' : 'text-slate-500 dark:text-slate-400'}`}
+                            className={`font-black text-[10px] sm:text-[11px] lg:text-sm ${isStreakBumping ? 'text-white animate-in zoom-in-50 duration-300' : isStudiedToday ? 'text-orange-600 dark:text-orange-500' : 'text-slate-500 dark:text-slate-400'}`}
                         >
                             {displayStreak}
                         </span>
@@ -407,16 +378,16 @@ export function Header() {
                       )}
                     </div>
                     
-                    <div className="flex items-center gap-0.5 md:gap-1 px-1.5 md:px-2.5 py-1 md:py-1.5 rounded-lg md:rounded-xl border bg-blue-500/10 text-blue-600 border-blue-200 dark:border-blue-900/30 dark:text-blue-400">
-                      <Zap className="w-3.5 h-3.5 md:w-4 md:h-4 text-blue-500" /> <span className="font-black text-[11px] md:text-sm">{displayEnergy}/{maxEnergy}</span>
+                    <div className="flex items-center gap-0.5 lg:gap-1 px-1 sm:px-1.5 lg:px-2.5 py-1 lg:py-1.5 rounded-lg lg:rounded-xl border bg-blue-500/10 text-blue-600 border-blue-200 dark:border-blue-900/30 dark:text-blue-400">
+                      <Zap className="w-3 h-3 sm:w-3.5 sm:h-3.5 lg:w-4 lg:h-4 text-blue-500" /> <span className="font-black text-[10px] sm:text-[11px] lg:text-sm">{displayEnergy}/{maxEnergy}</span>
                     </div>
                     
-                    <div className="flex items-center gap-0.5 md:gap-1 px-1.5 md:px-2.5 py-1 md:py-1.5 rounded-lg md:rounded-xl border bg-yellow-500/10 text-yellow-700 border-yellow-200 dark:border-yellow-900/30 dark:text-yellow-500">
-                      <Coins className="w-3.5 h-3.5 md:w-4 md:h-4 text-yellow-600 dark:text-yellow-500" /> <span className="font-black text-[11px] md:text-sm">{user?.freeCoins || 0}</span>
+                    <div className="flex items-center gap-0.5 lg:gap-1 px-1 sm:px-1.5 lg:px-2.5 py-1 lg:py-1.5 rounded-lg lg:rounded-xl border bg-yellow-500/10 text-yellow-700 border-yellow-200 dark:border-yellow-900/30 dark:text-yellow-500">
+                      <Coins className="w-3 h-3 sm:w-3.5 sm:h-3.5 lg:w-4 lg:h-4 text-yellow-600 dark:text-yellow-500" /> <span className="font-black text-[10px] sm:text-[11px] lg:text-sm">{user?.freeCoins || 0}</span>
                     </div>
 
-                    <div className="flex items-center gap-0.5 md:gap-1 px-1.5 md:px-2.5 py-1 md:py-1.5 rounded-lg md:rounded-xl border bg-purple-500/10 text-purple-700 border-purple-200 dark:border-purple-900/30 dark:text-purple-400">
-                      <Gem className="w-3.5 h-3.5 md:w-4 md:h-4 text-purple-600 dark:text-purple-500" /> <span className="font-black text-[11px] md:text-sm">{user?.premiumCoins || 0}</span>
+                    <div className="flex items-center gap-0.5 lg:gap-1 px-1 sm:px-1.5 lg:px-2.5 py-1 lg:py-1.5 rounded-lg lg:rounded-xl border bg-purple-500/10 text-purple-700 border-purple-200 dark:border-purple-900/30 dark:text-purple-400">
+                      <Gem className="w-3 h-3 sm:w-3.5 sm:h-3.5 lg:w-4 lg:h-4 text-purple-600 dark:text-purple-500" /> <span className="font-black text-[10px] sm:text-[11px] lg:text-sm">{user?.premiumCoins || 0}</span>
                     </div>
 
                     <Link href="/store" className="hidden lg:flex items-center gap-1 px-3 py-1.5 rounded-xl font-bold text-xs transition-all border shadow-sm bg-emerald-50 dark:bg-emerald-500/10 text-emerald-600 dark:text-emerald-400 border-emerald-100 dark:border-transparent hover:bg-emerald-100">
@@ -425,12 +396,12 @@ export function Header() {
                     </Link>
                   </div>
 
-                  <div className="lg:hidden flex items-center pl-1 md:border-l border-slate-200 dark:border-slate-700 relative" ref={mobileMenuRef}>
-                    <button onClick={() => setShowMobileMenu(!showMobileMenu)} className="active:scale-95 ml-1 relative">
+                  <div className="lg:hidden flex items-center pl-0.5 sm:pl-1 md:border-l border-slate-200 dark:border-slate-700 relative" ref={mobileMenuRef}>
+                    <button onClick={() => setShowMobileMenu(!showMobileMenu)} className="active:scale-95 ml-0.5 sm:ml-1 relative">
                       {user?.image ? (
-                          <img src={user.image} alt="Avatar" className="w-8 h-8 md:w-9 md:h-9 rounded-full border-2 dark:border-slate-700 shadow-md object-cover" />
+                          <img src={user.image} alt="Avatar" className="w-7 h-7 sm:w-8 sm:h-8 md:w-9 md:h-9 rounded-full border-2 dark:border-slate-700 shadow-md object-cover" />
                       ) : (
-                          <div className="w-8 h-8 md:w-9 md:h-9 rounded-full flex items-center justify-center font-bold text-xs bg-gradient-to-tr from-blue-500 to-purple-500 text-white shadow-md border-2 dark:border-slate-700">{user?.name?.charAt(0) || "U"}</div>
+                          <div className="w-7 h-7 sm:w-8 sm:h-8 md:w-9 md:h-9 rounded-full flex items-center justify-center font-bold text-xs bg-gradient-to-tr from-blue-500 to-purple-500 text-white shadow-md border-2 dark:border-slate-700">{user?.name?.charAt(0) || "U"}</div>
                       )}
                     </button>
                     

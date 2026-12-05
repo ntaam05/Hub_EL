@@ -200,14 +200,30 @@ const displayFriends = profileData.isProfileHidden
                   <Heart className="w-4 h-4 text-slate-400 shrink-0 mt-0.5" />
                   <div className="flex flex-wrap gap-1.5">
                     {/* 🚨 CHỈ HIỂN THỊ TRƯỜNG INTERESTS */}
-                    {profileData.interests && JSON.parse(profileData.interests).length > 0 
-                      ? JSON.parse(profileData.interests).map((h:any, i:number) => (
+                    {(() => {
+                      let interestsList: string[] = [];
+                      if (typeof profileData.interests === "string" && profileData.interests.trim()) {
+                        try {
+                          const parsed = JSON.parse(profileData.interests);
+                          if (Array.isArray(parsed)) {
+                            interestsList = parsed.filter((item): item is string => typeof item === "string" && item.trim().length > 0);
+                          }
+                        } catch {
+                          interestsList = [];
+                        }
+                      } else if (Array.isArray(profileData.interests)) {
+                        interestsList = profileData.interests.filter((item: unknown): item is string => typeof item === "string" && item.trim().length > 0);
+                      }
+                      return interestsList.length > 0 ? (
+                        interestsList.map((h, i) => (
                           <span key={i} className="px-2 py-0.5 bg-slate-100 dark:bg-slate-800 border dark:border-slate-700 rounded-full text-[10px] font-bold text-slate-600 dark:text-slate-400">
-                              {h}
+                            {h}
                           </span>
-                        )) 
-                      : <span className="text-xs italic text-slate-500">Chưa cập nhật sở thích</span>
-                    }
+                        ))
+                      ) : (
+                        <span className="text-xs italic text-slate-500">Chưa cập nhật sở thích</span>
+                      );
+                    })()}
                   </div>
               </div>
 
@@ -215,18 +231,34 @@ const displayFriends = profileData.isProfileHidden
                     <div className="flex items-start gap-2.5 pt-2">
                       <LinkIcon className="w-4 h-4 text-slate-400 shrink-0 mt-0.5" />
                       <div className="flex flex-col gap-1.5 overflow-hidden w-full">
-                        {parsedSocialLinks.map((link: any, idx: number) => (
+                        {parsedSocialLinks.map((link: any, idx: number) => {
+                          const rawUrl = typeof link?.url === "string" ? link.url.trim() : "";
+                          if (!rawUrl) return null;
+                          let safeHref: string | null = null;
+                          try {
+                            const hasScheme = /^[a-zA-Z][a-zA-Z0-9+.-]*:/.test(rawUrl);
+                            const candidate = hasScheme ? rawUrl : `https://${rawUrl}`;
+                            const parsedUrl = new URL(candidate);
+                            if (parsedUrl.protocol === "http:" || parsedUrl.protocol === "https:") {
+                              safeHref = parsedUrl.toString();
+                            }
+                          } catch {
+                            safeHref = null;
+                          }
+                          if (!safeHref) return null;
+                          return (
                             <a 
                               key={idx} 
-                              href={link.url.startsWith('http') ? link.url : `https://${link.url}`} 
+                              href={safeHref} 
                               target="_blank" 
                               rel="noopener noreferrer"
                               className="text-[13px] font-medium text-slate-600 dark:text-slate-400 hover:text-cyan-500 dark:hover:text-cyan-400 transition-colors truncate w-full"
-                              title={link.url}
+                              title={rawUrl}
                             >
-                              {link.url}
+                              {rawUrl}
                             </a>
-                        ))}
+                          );
+                        })}
                       </div>
                     </div>
                 )}

@@ -4,8 +4,6 @@ import React, { useState, useEffect } from 'react';
 import { ArrowLeft, Loader2, CheckCircle, XCircle, RotateCcw } from 'lucide-react';
 import { useRouter } from 'next/navigation';
 import { useSession } from 'next-auth/react';
-import { saveQuizAttemptAction } from '@/actions/quiz/attempt';
-import { updateTaskProgressAction } from '@/actions/quests/progress';
 
 export default function HistoryQuizzRoomPage() {
   const router = useRouter();
@@ -14,7 +12,6 @@ export default function HistoryQuizzRoomPage() {
   const [video, setVideo] = useState<any>(null);
   const [quizzes, setQuizzes] = useState<any[]>([]);
   const [userAnswers, setUserAnswers] = useState<any>({}); 
-  const [isSubmitting, setIsSubmitting] = useState(false);
   const [hasSubmitted, setHasSubmitted] = useState(false);
 
   // LẤY DỮ LIỆU TỪ HÀNH LÝ TRUYỀN SANG
@@ -47,39 +44,10 @@ export default function HistoryQuizzRoomPage() {
     }
   }, [router]);
 
-  const handleSubmitQuiz = async () => {
+  const handleSubmitQuiz = () => {
     if (!session?.user?.id) return alert("Vui lòng đăng nhập!");
-    let score = 0;
-    quizzes.forEach((q: any, i: number) => { 
-        const ansText = q[`option${userAnswers[i]}`] || q.options?.[userAnswers[i] === 'A' ? 0 : userAnswers[i] === 'B' ? 1 : userAnswers[i] === 'C' ? 2 : 3];
-        if (userAnswers[i] === q.correctAnswer || ansText === q.correctAnswer) score++; 
-    });
-    
-    setHasSubmitted(true); 
-    setIsSubmitting(true);
-    
-    try {
-      const res = await saveQuizAttemptAction({
-        userId: session.user.id as string, 
-        videoId: video.videoId || video.youtubeUrl, 
-        videoTitle: video.title,
-        channelName: video.channelTitle, 
-        score, 
-        correctCount: score, 
-        totalQuizzes: quizzes.length, 
-        questionsData: quizzes
-      });
-      if (res.success) {
-        updateTaskProgressAction(session.user.id as string, "QUIZ_ATTEMPT", quizzes.length);
-        
-        if (score > 0) {
-            updateTaskProgressAction(session.user.id as string, "QUIZ_CORRECT", score);
-        }
-
-        window.dispatchEvent(new Event('quizCompleted'));
-      }
-    } catch (err) { console.error(err); }
-    setIsSubmitting(false);
+    // Chế độ ôn tập / làm lại từ lịch sử (H1): chỉ chấm và hiển thị giải thích cục bộ, không cộng thưởng hay ghi nhiệm vụ mới
+    setHasSubmitted(true);
   };
 
   if (!video) return <div className="flex justify-center mt-40"><Loader2 className="w-12 h-12 animate-spin text-indigo-500 dark:text-[#00f2ff]" /></div>;
@@ -199,15 +167,15 @@ export default function HistoryQuizzRoomPage() {
               <div className="fixed bottom-20 md:static md:bottom-auto left-1/2 -translate-x-1/2 md:translate-x-0 w-full md:w-auto max-w-sm md:max-w-none px-4 md:px-0 z-50 mt-0 md:mt-10 flex justify-end">
                   <button 
                     onClick={handleSubmitQuiz} 
-                    disabled={isSubmitting || Object.keys(userAnswers).length === 0} 
+                    disabled={Object.keys(userAnswers).length === 0} 
                     className={`w-full md:w-auto px-6 md:px-10 py-3.5 md:py-4 rounded-xl md:rounded-2xl font-black text-white shadow-xl transition-all active:scale-95 text-base md:text-lg flex items-center justify-center md:justify-start gap-2 md:gap-3
                       ${Object.keys(userAnswers).length === 0 
                         ? 'bg-slate-300 text-slate-500 dark:bg-slate-800 cursor-not-allowed opacity-50' 
                         : 'bg-indigo-600 hover:bg-indigo-700 shadow-indigo-200 dark:bg-[#00f2ff] dark:text-black dark:hover:bg-[#00d4ff] dark:shadow-[#00f2ff]/20'
                       }`}
                   >
-                    {isSubmitting ? <Loader2 className="w-5 h-5 md:w-6 h-6 animate-spin" /> : <CheckCircle className="w-5 h-5 md:w-6 h-6"/>} 
-                    {isSubmitting ? 'ĐANG CHẤM ĐIỂM...' : 'NỘP BÀI ÔN TẬP'}
+                    <CheckCircle className="w-5 h-5 md:w-6 h-6"/> 
+                    NỘP BÀI ÔN TẬP
                   </button>
               </div>
           )}

@@ -8,9 +8,8 @@ import { getWikiManagementData } from "@/actions/wiki-manager";
 import { BookOpen, History, X, CheckCircle2, XCircle, Clock, Award, Play, PlusCircle, Library, ArrowDownAZ, Sparkles } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { WikiCard3D } from "@/components/ui/wiki-card-3d";
-
-// Business rule: Trọng số định lượng độ hiếm để phân cấp thứ tự sắp xếp thẻ.
-const RARITY_WEIGHT: Record<string, number> = { MR: 7, LR: 6, UR: 5, SSR: 4, SR: 3, R: 2, N: 1 };
+import { USER_SYNC_EVENTS } from "@/lib/user-sync-events";
+import { CARD_STATUS_TOKENS, getCardRarityWeight } from "@/lib/card-theme";
 
 function ReviewHistoryModal({ attempt, onClose }: { attempt: any, onClose: () => void }) {
   if (!attempt) return null;
@@ -136,7 +135,7 @@ function ManagerCardItem({ item, onViewAttempt }: { item: any, onViewAttempt: (a
       <div className="p-6 md:p-4 flex items-center justify-center bg-slate-50 dark:bg-[#0b1120]/50 border-b md:border-b-0 md:border-r border-slate-200 dark:border-slate-800/50 min-h-[220px] md:min-w-[200px] shrink-0">
          <WikiCard3D 
            card={card} 
-           currentAwakenedStars={card.awakenedStars || 0}
+           currentAwakenedStars={item.currentStar ?? card.awakenedStars ?? 0}
            scale={0.5} 
            onClick={() => router.push(`/wiki/${card.id}`)}
          />
@@ -153,11 +152,11 @@ function ManagerCardItem({ item, onViewAttempt }: { item: any, onViewAttempt: (a
          
          <div className="mb-5 md:mb-6">
             {!isUnGen ? (
-              <span className="inline-flex items-center gap-1.5 bg-green-100 dark:bg-green-900/30 text-green-700 dark:text-green-400 text-[11px] md:text-xs font-bold px-3 py-1.5 rounded-full border border-green-200 dark:border-green-800">
+              <span className={cn("inline-flex items-center gap-1.5 text-[11px] md:text-xs font-bold px-3 py-1.5 rounded-full", CARD_STATUS_TOKENS.studiedBadge)}>
                  <CheckCircle2 size={16}/> Bài học đã sẵn sàng
               </span>
             ) : (
-              <span className="inline-flex items-center gap-1.5 bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-400 text-[11px] md:text-xs font-bold px-3 py-1.5 rounded-full border border-slate-200 dark:border-slate-700">
+              <span className={cn("inline-flex items-center gap-1.5 text-[11px] md:text-xs font-bold px-3 py-1.5 rounded-full", CARD_STATUS_TOKENS.unstudiedBadge)}>
                  Chưa học lần nào
               </span>
             )}
@@ -209,7 +208,19 @@ export default function WikiManagerPage() {
     setIsLoading(false);
   };
 
-  useEffect(() => { fetchData(); }, [user?.id]);
+  useEffect(() => {
+    fetchData();
+  }, [user?.id]);
+
+  useEffect(() => {
+    const handleInventoryUpdated = () => {
+      fetchData();
+    };
+    window.addEventListener(USER_SYNC_EVENTS.INVENTORY, handleInventoryUpdated);
+    return () => {
+      window.removeEventListener(USER_SYNC_EVENTS.INVENTORY, handleInventoryUpdated);
+    };
+  }, [user?.id]);
 
   // Logic: Tách bạch bước lọc và sắp xếp. Chạy lọc trước để giảm số lượng phần tử cần xử lý, sau đó mới thực thi thuật toán sắp xếp (O(N log N)) để tối ưu tốc độ render.
   const filteredCards = useMemo(() => {
@@ -224,7 +235,7 @@ export default function WikiManagerPage() {
     if (sortBy === 'NEWEST') {
       result.sort((a, b) => new Date(b.acquiredAt).getTime() - new Date(a.acquiredAt).getTime());
     } else if (sortBy === 'RARITY') {
-      result.sort((a, b) => (RARITY_WEIGHT[b.card.rarity] || 0) - (RARITY_WEIGHT[a.card.rarity] || 0));
+      result.sort((a, b) => getCardRarityWeight(b.card.rarity) - getCardRarityWeight(a.card.rarity));
     } else if (sortBy === 'NAME') {
       result.sort((a, b) => a.card.title.localeCompare(b.card.title));
     }
@@ -233,7 +244,7 @@ export default function WikiManagerPage() {
   }, [inventory, filter, sortBy]);
 
   return (
-    <div className="min-h-[calc(100vh-64px)] bg-slate-50 dark:bg-[#050810] p-4 md:p-6 lg:p-8">
+    <div className="min-h-full bg-slate-50 dark:bg-[#050810] p-4 md:p-6 lg:p-8">
       {/* Workaround bug: Vô hiệu hóa thanh cuộn toàn cục ngay trong component để ngăn layout giật lag khi chuyển đổi giữa các tab lọc dữ liệu. */}
       <style dangerouslySetInnerHTML={{__html: `
         ::-webkit-scrollbar { display: none !important; width: 0 !important; height: 0 !important; }
@@ -242,7 +253,7 @@ export default function WikiManagerPage() {
 
       <div className="w-full mx-auto space-y-6">
         
-        <div className="flex flex-col md:flex-row md:items-end justify-between gap-4">
+        <div className="flex flex-col lg:flex-row lg:items-end justify-between gap-4">
           <div>
             <h1 className="text-2xl md:text-3xl font-black text-slate-900 dark:text-white uppercase tracking-wider flex items-center gap-3">
               <BookOpen className="text-blue-500" size={28} /> Quản lý Bài Học
@@ -250,7 +261,7 @@ export default function WikiManagerPage() {
             <p className="text-sm md:text-base text-slate-500 dark:text-slate-400 font-medium mt-2">Theo dõi tiến độ và xem lại lịch sử các thẻ Wiki của bạn.</p>
           </div>
           
-          <div className="flex items-center gap-3 shrink-0">
+          <div className="flex flex-wrap items-center gap-3 shrink-0">
             <button onClick={() => router.push('/vocabulary')} className="flex items-center gap-2 px-4 py-2.5 bg-indigo-50 dark:bg-indigo-900/30 text-indigo-700 dark:text-indigo-400 font-bold rounded-xl border border-indigo-200 dark:border-indigo-800 hover:bg-indigo-100 dark:hover:bg-indigo-900/50 transition-colors text-sm">
               <Library size={18} /> Kho Từ Vựng
             </button>
@@ -301,9 +312,9 @@ export default function WikiManagerPage() {
             <p className="font-bold">Không có thẻ nào phù hợp.</p>
           </div>
         ) : (
-          <div className="grid grid-cols-[repeat(auto-fill,minmax(450px,1fr))] gap-4 md:gap-6">
+          <div className="grid grid-cols-1 lg:grid-cols-[repeat(auto-fill,minmax(450px,1fr))] gap-4 md:gap-6">
             {filteredCards.map((item) => (
-              <ManagerCardItem key={item.id} item={item} onViewAttempt={setViewingAttempt} />
+              <ManagerCardItem key={item.cardId ?? item.card?.id} item={item} onViewAttempt={setViewingAttempt} />
             ))}
           </div>
         )}

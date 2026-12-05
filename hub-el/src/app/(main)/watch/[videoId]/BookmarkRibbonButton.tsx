@@ -8,7 +8,6 @@ import {
   addFavoriteAction,
   removeFavoriteAction,
 } from "@/actions/video/favorite";
-import { updateTaskProgressAction } from "@/actions/quests/progress";
 import "./lucian-012.css";
 
 interface BookmarkRibbonButtonProps {
@@ -89,7 +88,6 @@ export default function BookmarkRibbonButton({
           channelTitle: video.channelTitle,
           thumbnailUrl: video.thumbnailUrl,
         });
-        updateTaskProgressAction(userId, "COURSE_ADD", 1);
       }
       setIsLiked(nextLiked);
 

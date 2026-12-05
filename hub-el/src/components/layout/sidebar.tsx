@@ -15,6 +15,12 @@ import { ThemeTogglePill } from "./theme-toggle";
 import { StatsModal } from "../modals/stats-modal";
 import { useRouter } from "next/navigation"
 import { getFreshUserStatsAction } from '@/actions/user/learning';
+import {
+  USER_SYNC_EVENTS,
+  applyUserProfileUpdate,
+  applyUserStatsUpdate,
+  type UserStatsUpdateDetail,
+} from '@/lib/user-sync-events';
 // 🚨 IMPORT NÚT GÓP Ý VÀO ĐÂY
 import { FeedbackButton } from "@/components/layout/FeedbackButton";
 
@@ -31,68 +37,51 @@ export function Sidebar() {
   const { data: session } = useSession();
   const router = useRouter();
   const [cachedUser, setCachedUser] = useState<any>(session?.user || null);
+  const sessionUserRef = useRef(session?.user);
+  sessionUserRef.current = session?.user;
 
   useEffect(() => {
+    let active = true;
     if (session?.user?.id) {
-      if (!cachedUser) setCachedUser(session.user);
+      setCachedUser((prev: any) => prev || sessionUserRef.current || null);
       
-      getFreshUserStatsAction(session.user.id).then((freshData) => {
-        if (freshData) {
-          setCachedUser((prev: any) => ({
-            ...prev,
-            ...session.user, 
-            ...freshData    
-          }));
-        }
-      });
+      getFreshUserStatsAction().then((freshData) => {
+        if (!active || !freshData) return;
+        const currentSessionUser = sessionUserRef.current;
+        setCachedUser((prev: any) => ({
+          ...prev,
+          ...currentSessionUser,
+          ...freshData,
+          name: freshData.name || currentSessionUser?.name || prev?.name,
+          image: freshData.image || currentSessionUser?.image || prev?.image || null,
+        }));
+      }).catch(() => {});
     } else if (session === null) {
       setCachedUser(null);
     }
-  }, [session?.user?.id]);
+    return () => {
+      active = false;
+    };
+  }, [session?.user?.id, session]);
 
   useEffect(() => {
     const handleStatsUpdate = (e: Event) => {
-      const customEvent = e as CustomEvent;
-      const { xpDelta = 0, isPro } = customEvent.detail;
-      
-      setCachedUser((prev: any) => {
-        const baseUser = prev || session?.user || {};
-        
-        let newXp = (baseUser.xp || 0) + xpDelta;
-        let newLevel = baseUser.level || 1;
-        let reqXp = Math.floor(500 + Math.pow(newLevel, 2) * 20);
-
-        while (newXp >= reqXp) {
-          newXp -= reqXp;
-          newLevel += 1;
-          reqXp = Math.floor(500 + Math.pow(newLevel, 2) * 20);
-        }
-
-        return { 
-          ...baseUser, 
-          xp: newXp, 
-          level: newLevel,
-          ...(isPro !== undefined ? { isPro } : {}) 
-        };
-      });
+      const detail = (e as CustomEvent<UserStatsUpdateDetail>).detail;
+      setCachedUser((prev: any) => applyUserStatsUpdate(prev || sessionUserRef.current || {}, detail));
     };
-    
-    window.addEventListener('updateUserStats', handleStatsUpdate);
-    return () => window.removeEventListener('updateUserStats', handleStatsUpdate);
-  }, [session?.user]);
 
-  useEffect(() => {
     const handleProfileUpdate = (e: Event) => {
-      const customEvent = e as CustomEvent;
-      setCachedUser((prev: any) => ({
-        ...prev,
-        ...customEvent.detail
-      }));
+      const detail = (e as CustomEvent<Record<string, unknown>>).detail;
+      setCachedUser((prev: any) => applyUserProfileUpdate(prev || sessionUserRef.current || {}, detail));
     };
-    
-    window.addEventListener('updateUserProfile', handleProfileUpdate);
-    return () => window.removeEventListener('updateUserProfile', handleProfileUpdate);
-    }, []);
+
+    window.addEventListener(USER_SYNC_EVENTS.STATS, handleStatsUpdate);
+    window.addEventListener(USER_SYNC_EVENTS.PROFILE, handleProfileUpdate);
+    return () => {
+      window.removeEventListener(USER_SYNC_EVENTS.STATS, handleStatsUpdate);
+      window.removeEventListener(USER_SYNC_EVENTS.PROFILE, handleProfileUpdate);
+    };
+  }, []);
     const user = cachedUser || session?.user;
 
   const { displayLevel, displayXp, reqXp, xpPercentage } = useMemo(() => {
@@ -288,7 +277,14 @@ export function Sidebar() {
                   : "bg-gradient-to-tr from-blue-500 to-purple-500 text-white shadow-sm"
               )}>
                 {user?.image ? (
-                  <Image src={user.image} alt="Avatar" width={40} height={40} className="object-cover w-full h-full" />
+                  <Image
+                    src={user.image}
+                    alt="Avatar"
+                    width={40}
+                    height={40}
+                    unoptimized={typeof user.image === "string" && user.image.startsWith("data:")}
+                    className="object-cover w-full h-full"
+                  />
                 ) : (
                   user?.name?.charAt(0) || "U"
                 )}

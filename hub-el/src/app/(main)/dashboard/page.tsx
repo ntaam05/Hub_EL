@@ -29,6 +29,13 @@ import { getRecommendedDashboardVideosAction } from "@/actions/video/video";
 import { getFavoriteVideosAction } from "@/actions/video/favorite";
 import { RollingActionButton, SpotlightVideoCard } from "./LucianPrimitives";
 import "./lucian-dashboard.css";
+import {
+  USER_SYNC_EVENTS,
+  applyUserProfileUpdate,
+  applyUserStatsUpdate,
+  dispatchAuthoritativeUserSync,
+  type UserStatsUpdateDetail,
+} from "@/lib/user-sync-events";
 
 function formatTimeAgo(dateString: string) {
   if (!dateString) return "Vừa xong";
@@ -96,12 +103,12 @@ export default function DashboardPage() {
     if (session?.user?.id && !hasFetched.current) {
       hasFetched.current = true;
 
-      getDashboardDataAction(session.user.id).then((res) => {
+      getDashboardDataAction().then((res) => {
         if (res.success) setData(res.data);
         setLoading(false);
       });
 
-      getFreshUserStatsAction(session.user.id).then((res) => {
+      getFreshUserStatsAction().then((res) => {
         if (res) setUserStats(res);
       });
 
@@ -119,12 +126,61 @@ export default function DashboardPage() {
     }
   }, [session?.user?.id]);
 
+  useEffect(() => {
+    if (!session?.user?.id) return;
+
+    let active = true;
+    let refreshTimer: ReturnType<typeof setTimeout> | null = null;
+
+    const scheduleRefresh = () => {
+      if (refreshTimer) clearTimeout(refreshTimer);
+      refreshTimer = setTimeout(() => {
+        getFreshUserStatsAction().then((res) => {
+          if (active && res) setUserStats(res);
+        }).catch(() => {});
+        getDashboardDataAction().then((res) => {
+          if (active && res.success) setData(res.data);
+        }).catch(() => {});
+      }, 150);
+    };
+
+    const handleStatsUpdate = (event: Event) => {
+      const detail = (event as CustomEvent<UserStatsUpdateDetail>)?.detail;
+      if (detail) {
+        setUserStats((prev: any) => (prev ? applyUserStatsUpdate(prev, detail) : prev));
+      }
+      scheduleRefresh();
+    };
+
+    const handleProfileUpdate = (event: Event) => {
+      const detail = (event as CustomEvent<Record<string, unknown>>)?.detail;
+      if (detail && typeof detail === "object") {
+        setUserStats((prev: any) => applyUserProfileUpdate(prev || {}, detail));
+      }
+      scheduleRefresh();
+    };
+
+    const handleRefreshOnly = () => {
+      scheduleRefresh();
+    };
+
+    window.addEventListener(USER_SYNC_EVENTS.STATS, handleStatsUpdate);
+    window.addEventListener(USER_SYNC_EVENTS.PROFILE, handleProfileUpdate);
+    window.addEventListener(USER_SYNC_EVENTS.INVENTORY, handleRefreshOnly);
+    window.addEventListener(USER_SYNC_EVENTS.QUIZ_COMPLETED, handleRefreshOnly);
+    return () => {
+      active = false;
+      if (refreshTimer) clearTimeout(refreshTimer);
+      window.removeEventListener(USER_SYNC_EVENTS.STATS, handleStatsUpdate);
+      window.removeEventListener(USER_SYNC_EVENTS.PROFILE, handleProfileUpdate);
+      window.removeEventListener(USER_SYNC_EVENTS.INVENTORY, handleRefreshOnly);
+      window.removeEventListener(USER_SYNC_EVENTS.QUIZ_COMPLETED, handleRefreshOnly);
+    };
+  }, [session?.user?.id]);
+
   const handleClaimReward = async (progressId: number) => {
     setClaimingId(progressId);
-    const res = await claimDailyTaskRewardAction(
-      session?.user?.id as string,
-      progressId
-    );
+    const res = await claimDailyTaskRewardAction(progressId);
     if (res.success) {
       setData((prev: any) => ({
         ...prev,
@@ -133,14 +189,16 @@ export default function DashboardPage() {
         ),
       }));
 
-      window.dispatchEvent(
-        new CustomEvent("updateUserStats", {
-          detail: {
-            xpDelta: res.xpDelta || 0,
-            coinsDelta: res.coinsDelta || 0,
-          },
-        })
-      );
+      dispatchAuthoritativeUserSync({
+        profile: res.userStats ?? null,
+        statsDelta: !res.userStats
+          ? {
+              xpDelta: res.xpDelta || 0,
+              coinsDelta: res.coinsDelta || 0,
+            }
+          : null,
+        triggerAchievementsCheck: true,
+      });
       setRewardData({ xp: res.xpDelta || 0, coins: res.coinsDelta || 0 });
       setTimeout(() => setRewardData(null), 4500);
     } else {
@@ -210,7 +268,7 @@ export default function DashboardPage() {
     uStats.fullName || uStats.name || session.user?.name || "Học viên";
 
   return (
-    <div className="ux dash-bg-gradient relative min-h-screen w-full overflow-x-hidden">
+    <div className="ux dash-bg-gradient relative min-h-full w-full overflow-x-hidden">
       {/* Hiệu ứng sao băng chạy nền */}
       <div className="dash-meteors" aria-hidden="true">
         {METEORS.map((m, idx) => (

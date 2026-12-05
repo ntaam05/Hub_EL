@@ -199,7 +199,7 @@ export default function HistoryQuizzPage() {
 
   useEffect(() => {
     if (session?.user?.id) {
-      getUserQuizHistoryAction(session.user.id).then((res) => {
+      getUserQuizHistoryAction().then((res) => {
         if (res.success) setHistory(res.data || []);
         setLoading(false);
       });
@@ -294,7 +294,7 @@ export default function HistoryQuizzPage() {
       : 0;
 
   return (
-    <div className="ux dash-bg-gradient relative min-h-screen w-full overflow-x-hidden">
+    <div className="ux dash-bg-gradient relative min-h-full w-full overflow-x-hidden">
       {/* Hiệu ứng sao băng chạy nền */}
       <div className="dash-meteors" aria-hidden="true">
         {METEORS.map((m, idx) => (

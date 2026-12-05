@@ -181,7 +181,7 @@ export default function CoursesPage() {
 
   useEffect(() => {
     if (session?.user?.id) {
-      getCoursesDataAction(session.user.id).then((res) => {
+      getCoursesDataAction().then((res) => {
         if (res.success) setData(res.data);
         setLoading(false);
       });
@@ -222,7 +222,7 @@ export default function CoursesPage() {
   });
 
   return (
-    <div className="ux dash-bg-gradient relative min-h-screen w-full overflow-x-hidden">
+    <div className="ux dash-bg-gradient relative min-h-full w-full overflow-x-hidden">
       {/* Hiệu ứng sao băng chạy nền */}
       <div className="dash-meteors" aria-hidden="true">
         {METEORS.map((m, idx) => (

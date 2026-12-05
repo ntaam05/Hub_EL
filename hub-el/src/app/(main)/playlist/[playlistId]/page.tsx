@@ -33,21 +33,21 @@ import {
 import ShareVideoModal from "@/components/modals/ShareVideoModal";
 import { AdaptiveVideoQuiz } from "@/components/quiz/AdaptiveVideoQuiz";
 import BookmarkRibbonButton from "../../watch/[videoId]/BookmarkRibbonButton";
+import { dispatchAuthoritativeUserSync } from "@/lib/user-sync-events";
 import { RollingActionButton } from "../../dashboard/LucianPrimitives";
 import "../../dashboard/lucian-dashboard.css";
 import {
   getPlaylistItemsAction,
   checkEducationalVideoAction,
 } from "@/actions/video/video";
-import { generateQuizFromVideoAction } from "@/actions/quiz/ai";
-import { saveQuizAttemptAction } from "@/actions/quiz/attempt";
+import { startQuizSessionAction } from "@/actions/quiz/ai";
+import { submitQuizSessionAction } from "@/actions/quiz/attempt";
 import {
   getPlaylistProgressAction,
   getVideoProgressAction,
   markVideoCompletedAction,
 } from "@/actions/user/learning";
 import { syncStudyTimeAction } from "@/actions/stats";
-import { updateTaskProgressAction } from "@/actions/quests/progress";
 import { reportVideoAction } from "@/actions/video/report";
 
 const METEORS = [
@@ -173,6 +173,9 @@ export default function PlaylistPage() {
   const [error, setError] = useState<string | null>(null);
 
   const [quizzes, setQuizzes] = useState<any[] | null>(null);
+  const [quizSessionId, setQuizSessionId] = useState<string | null>(null);
+  const [quizInitialDifficulty, setQuizInitialDifficulty] = useState<number>(2);
+  const [quizTotalCount, setQuizTotalCount] = useState<number>(5);
   const [isGenerating, setIsGenerating] = useState(false);
   const [questionCount, setQuestionCount] = useState(5); 
   const [userAnswers, setUserAnswers] = useState<any>({}); 
@@ -228,7 +231,7 @@ export default function PlaylistPage() {
 
     if (!currentVideo?.videoId || !userId) return;
     let active = true;
-    getVideoProgressAction(userId, currentVideo.videoId)
+    getVideoProgressAction(currentVideo.videoId)
       .then((res) => {
         if (!active || !res?.success) return;
         const restoredWatched = Math.max(res.lastWatched || 0, initialStart);
@@ -325,7 +328,6 @@ export default function PlaylistPage() {
 
         if (accumulatedSeconds.current >= syncInterval) {
           syncStudyTimeAction(
-            userId, 
             accumulatedSeconds.current,
             currentVideo.videoId,
             currentTime,
@@ -337,7 +339,6 @@ export default function PlaylistPage() {
             }
           );
           accumulatedSeconds.current = 0;
-          updateTaskProgressAction(userId, "WATCH_MINUTE", 1);
         }
 
         const requiredSeconds = duration > 0 ? Math.ceil(duration * 0.5) : 0;
@@ -353,7 +354,6 @@ export default function PlaylistPage() {
           const syncBeforeComplete =
             accumulatedSeconds.current > 0
               ? syncStudyTimeAction(
-                  userId,
                   accumulatedSeconds.current,
                   currentVideo.videoId,
                   currentTime,
@@ -369,18 +369,22 @@ export default function PlaylistPage() {
               : Promise.resolve();
           
           syncBeforeComplete
-            .then(() => markVideoCompletedAction(userId, currentVideo.videoId))
+            .then(() => markVideoCompletedAction(currentVideo.videoId))
             .then((res: any) => {
                if (res?.success && (res.xpDelta || res.coinsDelta)) {
-                   window.dispatchEvent(new CustomEvent('updateUserStats', { 
-                       detail: { xpDelta: res.xpDelta || 0, coinsDelta: res.coinsDelta || 0 } 
-                   }));
+                   dispatchAuthoritativeUserSync({
+                     profile: res.userStats ?? null,
+                     statsDelta:
+                       !res.userStats && (res.xpDelta || res.coinsDelta)
+                         ? { xpDelta: res.xpDelta || 0, coinsDelta: res.coinsDelta || 0 }
+                         : null,
+                     triggerAchievementsCheck: true,
+                   });
                    showNotification(
                      `🎉 Hoàn thành 50% video! Nhận +${res.coinsDelta || 50} Xu và +${res.xpDelta || 50} EXP!`,
                      "success"
                    );
                }
-               updateTaskProgressAction(userId, "WATCH_COUNT", 1);
             }).catch((e: any) => console.log("Lưu tiến độ video:", e));
         }
 
@@ -398,7 +402,6 @@ export default function PlaylistPage() {
         const duration = player && typeof player.getDuration === 'function' ? Math.floor(player.getDuration()) : 0;
 
         syncStudyTimeAction(
-          userId, 
           accumulatedSeconds.current,
           currentVideo.videoId,
           currentTime,
@@ -435,8 +438,14 @@ export default function PlaylistPage() {
 
   const fetchProgress = async () => {
     if (session?.user?.id && playlistId) {
-      const res = await getPlaylistProgressAction(session.user.id, playlistId);
-      if (res.success) setProgress(res.data);
+      const res = await getPlaylistProgressAction(playlistId);
+      if (res.success && res.data) {
+        setProgress(res.data);
+        setIsPlayFav(Boolean((res.data as { isFavorited?: boolean }).isFavorited ?? true));
+      } else {
+        setProgress(null);
+        setIsPlayFav(false);
+      }
     }
   };
 
@@ -445,71 +454,109 @@ export default function PlaylistPage() {
   }, [session, playlistId]);
 
   useEffect(() => {
-    setQuizzes(null); 
-    setUserAnswers({}); 
-    setHasSubmitted(false); 
+    setQuizzes(null);
+    setQuizSessionId(null);
+    setUserAnswers({});
+    setHasSubmitted(false);
     setShowAiError(false);
   }, [currentVideo]);
 
   const handleGenerateQuiz = async () => {
     if (!currentVideo) return;
     if (!session?.user?.id) return showNotification("Vui lòng đăng nhập để sử dụng AI!", "error");
-    
-    setIsGenerating(true); setUserAnswers({}); setHasSubmitted(false); setShowAiError(false);
+
+    setIsGenerating(true);
+    setQuizSessionId(null);
+    setQuizzes(null);
+    setUserAnswers({});
+    setHasSubmitted(false);
+    setShowAiError(false);
     try {
-      const res = await generateQuizFromVideoAction(session.user.id as string, currentVideo.videoId, questionCount, true);
-      if (res.success && res.data) {
-          const data = res.data;
-          const finalQuizzes = Array.isArray(data) ? data : (data.questions || []);
-          setQuizzes(finalQuizzes);
-          window.dispatchEvent(new CustomEvent('updateUserStats', { detail: { energyCost: currentEnergyCost } }));
+      const res = await startQuizSessionAction({
+        videoId: currentVideo.videoId,
+        count: questionCount,
+        adaptive: true,
+      });
+      if (res.success) {
+        setQuizSessionId(res.data.sessionId);
+        setQuizInitialDifficulty(res.data.difficultyLevel ?? 2);
+        setQuizTotalCount(res.data.totalCount ?? questionCount);
+        setQuizzes(res.data.questions || []);
+        const remainingEnergy = (res.data as { remainingEnergy?: number }).remainingEnergy;
+        dispatchAuthoritativeUserSync({
+          profile:
+            typeof remainingEnergy === "number"
+              ? { aiTokens: remainingEnergy, lastDailyCoinGrant: new Date().toISOString() }
+              : null,
+          statsDelta:
+            typeof remainingEnergy !== "number"
+              ? { energyCost: res.data.energyCost ?? currentEnergyCost }
+              : null,
+        });
       } else {
-          setShowAiError(true);
-          if (res.error) showNotification(res.error, "error");
+        setShowAiError(true);
+        if (res.error) showNotification(res.error, "error");
       }
-    } catch (err) { setShowAiError(true); }
+    } catch {
+      setShowAiError(true);
+    }
     setIsGenerating(false);
   };
 
   const handleSubmitQuiz = async () => {
     if (!quizzes) return;
-    let score = 0;
-    quizzes.forEach((q: any, index: number) => { if (userAnswers[index] === q.correctAnswer) score++; });
-    setHasSubmitted(true);
-    
     if (!session?.user?.id) return showNotification("Vui lòng đăng nhập để lưu kết quả!", "error");
+    if (!quizSessionId) return showNotification("Phiên làm bài không hợp lệ!", "error");
 
     setIsSubmitting(true);
     try {
-        const res = await saveQuizAttemptAction({
-            userId: session.user.id as string,
-            videoId: currentVideo.videoId, 
-            videoTitle: currentVideo.title, 
-            channelName: currentVideo.channelTitle,
-            score: score,
-            correctCount: score,
-            totalQuizzes: quizzes.length,
-            questionsData: quizzes
-        });
+      const res = await submitQuizSessionAction({
+        sessionId: quizSessionId,
+        videoTitle: currentVideo.title,
+        channelName: currentVideo.channelTitle,
+      });
 
-        if (res.success) {
-            const earnedXP = res.earnedXP || 0;
-            const earnedCoins = res.earnedCoins || 0;
+      if (res.success) {
+        const verifiedMap = new Map(
+          (res.data.verifiedAnswers || []).map((v) => [v.questionId, v])
+        );
+        setQuizzes(
+          quizzes.map((q) => {
+            const v = verifiedMap.get(String(q.id));
+            return v
+              ? {
+                  ...q,
+                  correctAnswer: v.correctAnswer,
+                  explanation: v.explanation,
+                }
+              : q;
+          })
+        );
+        setHasSubmitted(true);
 
-            if (earnedXP > 0 || earnedCoins > 0) {
-               setRewardData({ xp: earnedXP, coins: earnedCoins });
-               window.dispatchEvent(new CustomEvent('updateUserStats', { detail: { xpDelta: earnedXP, coinsDelta: earnedCoins } }));
-            }
-            updateTaskProgressAction(session.user.id as string, "QUIZ_ATTEMPT", quizzes.length);
-            window.dispatchEvent(new Event('quizCompleted'));
-            if (score > 0) {
-                updateTaskProgressAction(session.user.id as string, "QUIZ_CORRECT", score);
-            }
-            await fetchProgress(); 
-        } else {
-            showNotification("Lỗi đồng bộ dữ liệu điểm số", "error");
+        const earnedXP = res.data.earnedXP || 0;
+        const earnedCoins = res.data.earnedCoins || 0;
+
+        if (earnedXP > 0 || earnedCoins > 0) {
+          setRewardData({ xp: earnedXP, coins: earnedCoins });
         }
-    } catch (err) { console.error(err); }
+        const serverUserStats = (res.data as { userStats?: Record<string, unknown> }).userStats;
+        dispatchAuthoritativeUserSync({
+          profile: serverUserStats ?? null,
+          statsDelta: !serverUserStats
+            ? { xpDelta: earnedXP, coinsDelta: earnedCoins }
+            : null,
+          quizCompleted: true,
+          triggerAchievementsCheck: true,
+        });
+        await fetchProgress();
+      } else {
+        showNotification(res.error || "Lỗi đồng bộ dữ liệu điểm số", "error");
+      }
+    } catch (err) {
+      console.error(err);
+      showNotification("Lỗi kết nối khi nộp bài", "error");
+    }
     setIsSubmitting(false);
   };
 
@@ -526,9 +573,6 @@ export default function PlaylistPage() {
     });
     
     if (res.success) setIsVidFav(res.isFavorited ?? false);
-    if (res.isFavorited) {
-      updateTaskProgressAction(session.user.id as string, "COURSE_ADD", 1);
-    }
     setLoadingFavVid(false); 
   };
     
@@ -537,17 +581,30 @@ export default function PlaylistPage() {
     
     setLoadingFavPlay(true);
     const videoIdsString = playlistItems.map((v: any) => v.videoId || v.id).join(",");
+    const resolvedTitle =
+      progress?.playlistTitle ||
+      searchParams.get("title") ||
+      playlistItems[0]?.title ||
+      "Khóa học Playlist";
     
     const res = await toggleFavoritePlaylistAction({
       userId: session.user.id as string,
       playlistId: playlistId as string,
-      title: playlistItems[0]?.title || "Khóa học Playlist",
+      title: resolvedTitle,
       thumbnailUrl: playlistItems[0]?.thumbnailUrl,
       totalVideos: playlistItems.length,
       videoIds: videoIdsString 
     });
     
-    if (res.success) setIsPlayFav(res.isFavorited ?? false);
+    if (res.success) {
+      const nextFav = res.isFavorited ?? false;
+      setIsPlayFav(nextFav);
+      if (nextFav) {
+        await fetchProgress();
+      } else {
+        setProgress(null);
+      }
+    }
     setLoadingFavPlay(false);
   };
 
@@ -634,7 +691,7 @@ export default function PlaylistPage() {
               const duration = player && typeof player.getDuration === 'function' ? Math.floor(player.getDuration()) : 0;
               const secsToSend = accumulatedSeconds.current > 0 ? accumulatedSeconds.current : 1;
 
-              await syncStudyTimeAction(userId, secsToSend, currentVideo.videoId, currentTime, {
+              await syncStudyTimeAction(secsToSend, currentVideo.videoId, currentTime, {
                 title: currentVideo.title || "Video Bài Giảng",
                 channelName: currentVideo.channelTitle || "Kênh Ẩn Danh",
                 thumbnail: currentVideo.thumbnailUrl || "",
@@ -842,11 +899,11 @@ export default function PlaylistPage() {
                   </div>
                 )}
 
-                {quizzes && Array.isArray(quizzes) && quizzes.length > 0 && session?.user?.id && (
+                {quizzes && Array.isArray(quizzes) && quizzes.length > 0 && quizSessionId && session?.user?.id && (
                   <AdaptiveVideoQuiz
-                    videoId={currentVideo.videoId}
-                    userId={session.user.id as string}
-                    totalCount={questionCount}
+                    sessionId={quizSessionId}
+                    initialDifficulty={quizInitialDifficulty}
+                    totalCount={quizTotalCount}
                     questions={quizzes}
                     onQuestionsChange={setQuizzes}
                     userAnswers={userAnswers}

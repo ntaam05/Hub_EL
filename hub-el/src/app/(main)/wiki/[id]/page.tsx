@@ -4,13 +4,19 @@
 import { useEffect, useState, useMemo } from "react";
 import { useParams, useRouter } from "next/navigation";
 import { getWikiCardDetail } from "@/actions/wiki";
-import { generateQuizFromWikiCard, addExpToUser, keepCardStar, saveWikiQuizHistory } from "@/actions/quiz";
+import { generateQuizFromWikiCard, checkWikiQuestionAnswerAction, finishWikiStudyAction, keepCardStar } from "@/actions/quiz";
 import { useSession } from "next-auth/react";
 import { ArrowLeft, Sparkles, CheckCircle2, XCircle, BookOpen, Trophy, Target, X, Volume2, Square } from "lucide-react";
 import { cn } from "@/lib/utils";
 import Confetti from "react-confetti";
 import { WikiCard3D } from "@/components/ui/wiki-card-3d";
 import { StudyConfig } from "./_components/StudyConfig"; 
+import {
+  dispatchAuthoritativeUserSync,
+  type AuthoritativeUserStatsPatch,
+  type InventorySyncDetail,
+  type UserStatsUpdateDetail,
+} from "@/lib/user-sync-events";
 
 // --- CÁC HÀM HELPER ---
 const getSpeechLangCode = (lang: string) => ({"Tiếng Anh":"en-US", "Tiếng Nhật":"ja-JP", "Tiếng Hàn":"ko-KR", "Tiếng Trung":"zh-CN", "Tiếng Pháp":"fr-FR", "Tiếng Đức":"de-DE"}[lang] || "en-US");
@@ -139,6 +145,9 @@ export default function WikiReaderStudyView() {
   const [windowSize, setWindowSize] = useState({ width: 0, height: 0 });
   const [card, setCard] = useState<any>(null);
   const [studyData, setStudyData] = useState<any>(null);
+  const [studySession, setStudySession] = useState<{ sessionId: string; sessionToken?: string } | null>(null);
+  const [lastAttemptId, setLastAttemptId] = useState<number | null>(null);
+  const [isFinishing, setIsFinishing] = useState(false);
   const [step, setStep] = useState<'config' | 'loading' | 'study' | 'result'>('config');
 
   const [selectedLanguage, setSelectedLanguage] = useState<string>("Tiếng Anh");
@@ -215,7 +224,7 @@ export default function WikiReaderStudyView() {
 
   useEffect(() => {
     if (step !== 'study' || timeLimit === 0) return;
-    if (timeLeft <= 0) { handleFinish(); return; }
+    if (timeLeft <= 0) { handleFinish(true); return; }
     const timer = setInterval(() => setTimeLeft((prev) => prev - 1), 1000);
     return () => clearInterval(timer);
   }, [step, timeLeft, timeLimit]);
@@ -264,50 +273,198 @@ export default function WikiReaderStudyView() {
 
   const toggleQuizType = (typeId: string) => setQuizTypes(prev => prev.includes(typeId) && prev.length > 1 ? prev.filter(t => t !== typeId) : [...prev, typeId]);
 
+  const syncUserStatsFromServer = (
+    statsDelta?: UserStatsUpdateDetail,
+    authoritativeProfile?: AuthoritativeUserStatsPatch | null,
+    extra?: {
+      refreshInventory?: boolean;
+      inventoryDetail?: InventorySyncDetail;
+      triggerAchievementsCheck?: boolean;
+      quizCompleted?: boolean;
+    }
+  ) => {
+    dispatchAuthoritativeUserSync({
+      profile: authoritativeProfile ?? null,
+      statsDelta: statsDelta ?? null,
+      refreshInventory: extra?.refreshInventory,
+      inventoryDetail: extra?.inventoryDetail,
+      triggerAchievementsCheck: extra?.triggerAchievementsCheck,
+      quizCompleted: extra?.quizCompleted,
+    });
+  };
+
   const handleGenerateLesson = async () => {
     if (!card || !user?.id) return;
     setStep('loading');
     const resAi = await generateQuizFromWikiCard(user.id, card.id, { numQs, types: quizTypes, wordMin, wordMax, targetLanguage: selectedLanguage, languageLevel: selectedLevel }) as any;
     if (resAi.success && resAi.data) {
       setStudyData(resAi.data);
-      setQuizStates(resAi.data.quizzes.map(() => ({ answer: null, checked: false })));
-      setTimeLeft(timeLimit * 60); 
-      await updateSession(); router.refresh();
+      setStudySession({ sessionId: resAi.data.sessionId, sessionToken: resAi.data.sessionToken });
+      setLastAttemptId(null);
+      setLostStar(false);
+      setCardDropped(false);
+      setIsRestored(false);
+      setQuizStates(resAi.data.quizzes.map(() => ({ answer: null, checked: false, checking: false, isCorrect: false, correctAnswers: [] as string[], explanation: "" })));
+      setTimeLeft(timeLimit * 60);
+      const spentEnergy = typeof resAi.data.aiEnergySpent === "number" ? resAi.data.aiEnergySpent : 0;
+      const remainingEnergy = typeof resAi.data.remainingEnergy === "number" ? resAi.data.remainingEnergy : undefined;
+      syncUserStatsFromServer(
+        spentEnergy > 0 ? { energyCost: spentEnergy } : undefined,
+        remainingEnergy !== undefined
+          ? { aiTokens: remainingEnergy, lastDailyCoinGrant: new Date().toISOString() }
+          : null
+      );
+      await updateSession();
       setStep('study');
     } else { alert(resAi.message); setStep('config'); }
   };
 
-  const checkIsCorrect = (qIndex: number) => {
-    const state = quizStates[qIndex], quiz = studyData.quizzes[qIndex];
-    if (!state.checked) return false;
-    const isMultiple = ["multiple_choice", "guess_meaning", "true_false", "main_idea", "inference"].includes(quiz.type);
-    const userAns = isMultiple ? String(quiz.options[state.answer as number]) : String(state.answer);
-    return quiz.correctAnswers.some((a: string) => String(a).trim().toLowerCase() === userAns.trim().toLowerCase());
-  };
+  const checkIsCorrect = (qIndex: number) => Boolean(quizStates[qIndex]?.isCorrect);
 
-  const handleFinish = async () => {
-    stopPlaying();
-    let score = 0;
-    quizStates.forEach((_, i) => { if (checkIsCorrect(i)) score++; });
-    const isPass = score >= Math.ceil(studyData?.quizzes?.length / 2);
-    
-    setFinalScore(score); setGainedExp(score * 10); setStep('result');
-    if (!isPass) setTimeout(() => setCardDropped(true), currentAwakenedStars > 0 ? 2500 : 1500);
-    if (!isPass && currentAwakenedStars > 0) setLostStar(true);
+  const handleCheckSingleQuestion = async (qIdx: number) => {
+    const currentState = quizStates[qIdx];
+    if (!studySession?.sessionId || currentState?.checked || currentState?.checking) return;
+    if (currentState?.answer === null || currentState?.answer === "") return;
 
-    if (user?.id) {
-      const expRes = await addExpToUser(user.id, card.id, score, isPass) as any;
-      if (expRes.success) {
-        setGainedExp(expRes.expGained);
-        if ('newAwakenedStars' in expRes) setCurrentAwakenedStars(expRes.newAwakenedStars);
-        if ('gainedCoins' in expRes) setGainedCoins(expRes.gainedCoins);
+    setQuizStates((prev) => prev.map((s, idx) => (idx === qIdx ? { ...s, checking: true } : s)));
+    try {
+      const res = await checkWikiQuestionAnswerAction({
+        sessionId: studySession.sessionId,
+        sessionToken: studySession.sessionToken,
+        questionIndex: qIdx,
+        answer: currentState.answer,
+      }) as any;
+
+      if (res.success && res.data) {
+        setQuizStates((prev) =>
+          prev.map((s, idx) =>
+            idx === qIdx
+              ? {
+                  ...s,
+                  checking: false,
+                  checked: true,
+                  isCorrect: Boolean(res.data.isCorrect),
+                  correctAnswers: Array.isArray(res.data.correctAnswers) ? res.data.correctAnswers : [],
+                  explanation: res.data.explanation || "",
+                }
+              : s
+          )
+        );
+      } else {
+        setQuizStates((prev) => prev.map((s, idx) => (idx === qIdx ? { ...s, checking: false } : s)));
+        alert(res.message || "Không thể kiểm tra câu trả lời.");
       }
-      try { await saveWikiQuizHistory(user.id, card.id, score, score, studyData.quizzes.length, quizStates.map(s => String(s.answer)), studyData); } catch (err) {}
-      await updateSession(); router.refresh();
+    } catch {
+      setQuizStates((prev) => prev.map((s, idx) => (idx === qIdx ? { ...s, checking: false } : s)));
     }
   };
 
-  if (!card) return <div className="flex h-screen w-full items-center justify-center text-sm text-slate-500">Đang tải...</div>;
+  const handleFinish = async (isTimeout = false) => {
+    if (isFinishing || !studySession?.sessionId) return;
+    setIsFinishing(true);
+    stopPlaying();
+
+    try {
+      const answersPayload = quizStates.map((s) => (s.answer === null || s.answer === undefined ? "" : s.answer));
+      const res = await finishWikiStudyAction({
+        sessionId: studySession.sessionId,
+        sessionToken: studySession.sessionToken,
+        answers: answersPayload,
+        isTimeout,
+      }) as any;
+
+      if (res.success && res.data) {
+        const d = res.data;
+        setFinalScore(d.score ?? 0);
+        setGainedExp(d.expGained ?? 0);
+        setGainedCoins(d.gainedCoins ?? 0);
+        if (typeof d.newAwakenedStars === "number") {
+          setCurrentAwakenedStars(d.newAwakenedStars);
+          setCard((prev: Record<string, unknown> | null) =>
+            prev
+              ? {
+                  ...prev,
+                  awakenedStars: d.newAwakenedStars,
+                  currentStar: d.currentStar ?? d.newAwakenedStars,
+                }
+              : prev
+          );
+        }
+        setLostStar(Boolean(d.isLostStar));
+        setLastAttemptId(d.attemptId ?? null);
+        setStep('result');
+        if (!d.isPass) {
+          setTimeout(() => setCardDropped(true), d.isLostStar ? 2500 : 1500);
+        }
+        syncUserStatsFromServer(
+          {
+            xpDelta: d.expGained ?? 0,
+            coinsDelta: d.gainedCoins ?? 0,
+          },
+          d.userStats ?? null,
+          {
+            refreshInventory: true,
+            inventoryDetail: {
+              source: "wiki-study",
+              cardId: card?.id,
+              awakenedStars: typeof d.newAwakenedStars === "number" ? d.newAwakenedStars : undefined,
+            },
+            quizCompleted: true,
+            triggerAchievementsCheck: true,
+          }
+        );
+        void updateSession().catch(() => {});
+      } else {
+        alert(res.message || "Không thể nộp bài học.");
+      }
+    } finally {
+      setIsFinishing(false);
+    }
+  };
+
+  const handleKeepCardStar = async (e: React.MouseEvent<HTMLButtonElement>) => {
+    e.preventDefault();
+    e.stopPropagation();
+    try {
+      setIsKeepingStar(true);
+      const res = await keepCardStar(user?.id, card?.id, lastAttemptId ?? undefined);
+      if (res?.success) {
+        const nextStar = res.data?.newAwakenedStars;
+        setLostStar(false);
+        setCardDropped(false);
+        setCurrentAwakenedStars((p) => (typeof nextStar === "number" ? nextStar : p + 1));
+        setCard((prev: Record<string, unknown> | null) =>
+          prev && typeof nextStar === "number"
+            ? { ...prev, awakenedStars: nextStar, currentStar: nextStar }
+            : prev
+        );
+        setIsRestored(true);
+        syncUserStatsFromServer(
+          { coinsDelta: -50 },
+          typeof res.data?.remainingCoins === "number"
+            ? { freeCoins: res.data.remainingCoins }
+            : null,
+          {
+            refreshInventory: true,
+            inventoryDetail: {
+              source: "wiki-study",
+              cardId: card?.id,
+              awakenedStars: typeof nextStar === "number" ? nextStar : undefined,
+            },
+          }
+        );
+        void updateSession().catch(() => {});
+      } else {
+        alert(res?.message || "Lỗi!");
+      }
+    } catch {
+      alert("Lỗi!");
+    } finally {
+      setIsKeepingStar(false);
+    }
+  };
+
+  if (!card) return <div className="flex h-full w-full items-center justify-center text-sm text-slate-500">Đang tải...</div>;
   const isAllChecked = quizStates.length > 0 && quizStates.every(s => s.checked);
   const isPass = finalScore >= Math.ceil(studyData?.quizzes?.length / 2);
   const activeGuessWords = studyData?.quizzes?.filter((q: any) => q.type === 'guess_word' || q.type === 'guess_meaning').map((q: any) => q.targetWord).filter(Boolean) || [];
@@ -391,7 +548,7 @@ export default function WikiReaderStudyView() {
                         {isMultiple ? (
                           <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 sm:gap-3 mb-4">
                             {quiz.options.map((opt: string, oIdx: number) => {
-                              const isOptCorrect = quiz.correctAnswers.some((a:string) => String(a).trim().toLowerCase() === String(opt).trim().toLowerCase()), isSelected = state?.answer === oIdx;
+                              const isOptCorrect = isChecked && Array.isArray(state?.correctAnswers) && state.correctAnswers.some((a:string) => String(a).trim().toLowerCase() === String(opt).trim().toLowerCase()), isSelected = state?.answer === oIdx;
                               let btnClass = "bg-slate-50 dark:bg-[#0b1120] hover:bg-slate-100 dark:hover:bg-[#1e293b] text-slate-700 dark:text-slate-300 border-slate-200 dark:border-slate-700";
                               if (isChecked) btnClass = isOptCorrect ? "bg-green-50 dark:bg-green-900/30 border-green-500 text-green-700 dark:text-green-300 shadow-md" : isSelected ? "bg-red-50 dark:bg-red-900/30 border-red-500 text-red-700 dark:text-red-300" : "bg-slate-50 dark:bg-slate-800/30 text-slate-400 dark:text-slate-600 border-slate-200 dark:border-slate-800 opacity-50";
                               else if (isSelected) btnClass = "bg-blue-50 dark:bg-blue-900/40 border-blue-500 text-blue-800 dark:text-blue-100 border-[2px] shadow-sm";
@@ -408,18 +565,18 @@ export default function WikiReaderStudyView() {
                             <input type="text" disabled={isChecked} placeholder="Gõ câu trả lời..." value={state?.answer || ""} onChange={(e) => setQuizStates(p => { const n = [...p]; n[qIdx].answer = e.target.value; return n; })} className={cn("w-full px-4 py-2.5 sm:py-3 rounded-xl border-2 bg-transparent outline-none transition-all text-[14px] sm:text-[15px] font-bold", isChecked ? isCorrect ? "border-green-500 text-green-600 dark:text-green-400 bg-green-50 dark:bg-green-900/10" : "border-red-500 text-red-600 dark:text-red-400 bg-red-50 dark:bg-red-900/10" : "border-slate-300 dark:border-slate-700 focus:border-blue-500 text-slate-900 dark:text-white")} />
                           </div>
                         )}
-                        {!isChecked && state?.answer !== null && state?.answer !== "" && (<button onClick={() => setQuizStates(p => { const n = [...p]; n[qIdx].checked = true; return n; })} className="w-full py-2.5 sm:py-3 bg-blue-600 hover:bg-blue-500 text-white font-bold rounded-xl transition-colors shadow-lg shadow-blue-500/20 text-xs sm:text-sm uppercase tracking-wider">Xác nhận</button>)}
+                        {!isChecked && state?.answer !== null && state?.answer !== "" && (<button disabled={state?.checking} onClick={() => handleCheckSingleQuestion(qIdx)} className="w-full py-2.5 sm:py-3 bg-blue-600 hover:bg-blue-500 text-white font-bold rounded-xl transition-colors shadow-lg shadow-blue-500/20 text-xs sm:text-sm uppercase tracking-wider disabled:opacity-60">{state?.checking ? "Đang kiểm tra..." : "Xác nhận"}</button>)}
                         {isChecked && (
                           <div className={cn("mt-4 p-3 sm:p-4 border-2 rounded-xl animate-in slide-in-from-top-4", isCorrect ? "bg-green-50 dark:bg-green-900/10 border-green-200 dark:border-green-500/30" : "bg-red-50 dark:bg-red-900/10 border-red-200 dark:border-red-500/30")}>
-                            {!isCorrect && (quiz.type === "fill_in_blank" || quiz.type === "guess_word") && <p className="font-bold text-red-600 dark:text-red-400 mb-1 text-[13px] sm:text-[14px]">Đáp án đúng: {quiz.correctAnswers.join(" hoặc ")}</p>}
-                            <p className={cn("text-[12px] sm:text-[13px] leading-relaxed", isCorrect ? "text-green-800 dark:text-green-200" : "text-red-800 dark:text-red-200")}><span className="font-black uppercase tracking-widest text-[9px] sm:text-[10px] mr-1 block mb-1 opacity-70">Giải thích</span> {quiz.explanation}</p>
+                            {!isCorrect && (quiz.type === "fill_in_blank" || quiz.type === "guess_word") && Array.isArray(state?.correctAnswers) && state.correctAnswers.length > 0 && <p className="font-bold text-red-600 dark:text-red-400 mb-1 text-[13px] sm:text-[14px]">Đáp án đúng: {state.correctAnswers.join(" hoặc ")}</p>}
+                            <p className={cn("text-[12px] sm:text-[13px] leading-relaxed", isCorrect ? "text-green-800 dark:text-green-200" : "text-red-800 dark:text-red-200")}><span className="font-black uppercase tracking-widest text-[9px] sm:text-[10px] mr-1 block mb-1 opacity-70">Giải thích</span> {state?.explanation || ""}</p>
                           </div>
                         )}
                       </div>
                     );
                   })}
                 </div>
-                <button disabled={!isAllChecked} onClick={handleFinish} className={cn("w-full py-3 sm:py-4 rounded-xl font-black text-sm sm:text-base lg:text-lg uppercase tracking-widest transition-all backdrop-blur-md", isAllChecked ? "bg-gradient-to-r from-green-500 to-emerald-600 hover:from-green-400 hover:to-emerald-500 text-white shadow-xl hover:-translate-y-1" : "bg-slate-200/80 dark:bg-slate-800/80 text-slate-400 dark:text-slate-600 cursor-not-allowed")}>{isAllChecked ? "Hoàn tất bài học" : "Trả lời hết để nộp bài"}</button>
+                <button disabled={!isAllChecked || isFinishing} onClick={() => handleFinish(false)} className={cn("w-full py-3 sm:py-4 rounded-xl font-black text-sm sm:text-base lg:text-lg uppercase tracking-widest transition-all backdrop-blur-md", (isAllChecked && !isFinishing) ? "bg-gradient-to-r from-green-500 to-emerald-600 hover:from-green-400 hover:to-emerald-500 text-white shadow-xl hover:-translate-y-1" : "bg-slate-200/80 dark:bg-slate-800/80 text-slate-400 dark:text-slate-600 cursor-not-allowed")}>{isFinishing ? "Đang chấm điểm..." : isAllChecked ? "Hoàn tất bài học" : "Trả lời hết để nộp bài"}</button>
               </div>
             )}
 
@@ -440,7 +597,7 @@ export default function WikiReaderStudyView() {
                     {lostStar && (
                         <div className={cn("px-5 py-3 rounded-full flex items-center gap-3 shadow-xl mb-4 border animate-[slideUpCenter_0.4s_ease-out_forwards] relative z-[99] pointer-events-auto", isDarkMode ? "bg-[#111827] border-red-900/50" : "bg-white border-red-200")}>
                             <span className="font-black text-lg text-red-500 drop-shadow-sm">-1 Sao</span><span className="w-1.5 h-1.5 bg-slate-400/50 rounded-full mx-1"></span>
-                            <button disabled={isKeepingStar} onClick={async (e) => { e.preventDefault(); e.stopPropagation(); try { setIsKeepingStar(true); const res = await keepCardStar(user?.id, card?.id); if (res?.success) { setLostStar(false); setCardDropped(false); setCurrentAwakenedStars(p => p + 1); setIsRestored(true); await updateSession(); } else alert(res?.message || "Lỗi!"); } catch (err) { alert("Lỗi!"); } finally { setIsKeepingStar(false); } }} className={cn("text-[13px] font-black text-white px-3 py-1.5 rounded-lg shadow-md flex items-center transition-all", isKeepingStar ? "bg-slate-400 cursor-wait" : "bg-yellow-500 hover:bg-yellow-400 active:scale-95")}>{isKeepingStar ? "Đang xử lý..." : "Giữ sao (-50 Xu)"}</button>
+                            <button disabled={isKeepingStar} onClick={handleKeepCardStar} className={cn("text-[13px] font-black text-white px-3 py-1.5 rounded-lg shadow-md flex items-center transition-all", isKeepingStar ? "bg-slate-400 cursor-wait" : "bg-yellow-500 hover:bg-yellow-400 active:scale-95")}>{isKeepingStar ? "Đang xử lý..." : "Giữ sao (-50 Xu)"}</button>
                         </div>
                     )}
                   <div className={cn("text-center w-full max-w-sm p-6 sm:p-8 rounded-3xl border shadow-2xl animate-[slideUpCenter_0.6s_cubic-bezier(0.175,0.885,0.32,1.275)_forwards]", isDarkMode ? "bg-[#111827] border-slate-700" : "bg-white border-slate-300")} style={{ animationDelay: lostStar ? '0.2s' : '0s' }}>

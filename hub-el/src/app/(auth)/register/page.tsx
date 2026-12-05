@@ -33,6 +33,7 @@ export default function RegisterPage() {
 
   const [interestTags, setInterestTags] = useState<string[]>([]);
   const [selectedInterests, setSelectedInterests] = useState<string[]>([]);
+  const [interestsToken, setInterestsToken] = useState<string>("");
   const [errors, setErrors] = useState({
     name: "",
     email: "",
@@ -174,6 +175,9 @@ export default function RegisterPage() {
       });
 
       if (res.success) {
+        if ("interestsToken" in res && typeof res.interestsToken === "string") {
+          setInterestsToken(res.interestsToken);
+        }
         const reducedMotion =
           typeof window !== "undefined" &&
           window.matchMedia("(prefers-reduced-motion: reduce)").matches;
@@ -217,7 +221,8 @@ export default function RegisterPage() {
     try {
       const res = await updateUserInterestsAction(
         email.trim(),
-        selectedInterests
+        selectedInterests,
+        interestsToken
       );
       if (res.success) {
         setStep3Btn("ok");

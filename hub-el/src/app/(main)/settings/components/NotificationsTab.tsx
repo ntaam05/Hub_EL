@@ -33,6 +33,9 @@ export default function NotificationsTab({ showNotification }: { showNotificatio
                 try {
                     if (currentUser.notificationSettings) {
                         const parsed = JSON.parse(currentUser.notificationSettings);
+                        if (typeof parsed.streak !== "boolean" && typeof parsed.tasks === "boolean") {
+                          parsed.streak = parsed.tasks;
+                        }
                         setNotifs(prev => ({ ...prev, ...parsed }));
                     }
                 } catch(e){}

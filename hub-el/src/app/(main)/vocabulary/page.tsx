@@ -7,12 +7,38 @@ import { useRouter } from "next/navigation";
 import { getUserVocabulary } from "@/actions/vocabulary";
 import { getWikiManagementData } from "@/actions/wiki-manager";
 import { WikiCard3D } from "@/components/ui/wiki-card-3d";
-import { Library, Search, ArrowLeft, Volume2, BookOpen, Layers, X, Globe, ChevronDown, Check } from "lucide-react";
+import {
+  PronunciationTrainerModal,
+  PronunciationTrainerVocabProp,
+} from "@/components/features/vocabulary/pronunciation-trainer-modal";
+import {
+  classifyVocabularyLanguage,
+} from "@/lib/pronunciation/phonetics";
+import { Library, Search, ArrowLeft, Volume2, BookOpen, Layers, X, Globe, ChevronDown, Check, Mic } from "lucide-react";
 import { cn } from "@/lib/utils";
 
 const SUPPORTED_LANGUAGES = ["Tiếng Anh", "Tiếng Nhật", "Tiếng Hàn", "Tiếng Trung", "Tiếng Pháp", "Tiếng Đức"];
 
-const getSpeechLangCode = (lang: string) => ({"Tiếng Anh":"en-US", "Tiếng Nhật":"ja-JP", "Tiếng Hàn":"ko-KR", "Tiếng Trung":"zh-CN", "Tiếng Pháp":"fr-FR", "Tiếng Đức":"de-DE"}[lang] || "en-US");
+const LANGUAGE_ALIAS_MAP: Array<[string, string[]]> = [
+  ["Tiếng Anh", ["en", "en-us", "en-gb", "en_us", "en_gb", "english", "tieng anh", "tiếng anh"]],
+  ["Tiếng Nhật", ["ja", "jp", "ja-jp", "japanese", "tieng nhat", "tiếng nhật"]],
+  ["Tiếng Hàn", ["ko", "kr", "ko-kr", "korean", "tieng han", "tiếng hàn"]],
+  ["Tiếng Trung", ["zh", "cn", "zh-cn", "zh-tw", "chinese", "tieng trung", "tiếng trung"]],
+  ["Tiếng Pháp", ["fr", "fr-fr", "french", "tieng phap", "tiếng pháp"]],
+  ["Tiếng Đức", ["de", "de-de", "german", "tieng duc", "tiếng đức"]],
+];
+
+function normalizeLanguageLabel(lang?: string | null): string {
+  const trimmed = typeof lang === "string" ? lang.trim() : "";
+  if (!trimmed) return "Tiếng Anh";
+  const lower = trimmed.toLowerCase();
+  for (const [canonical, aliases] of LANGUAGE_ALIAS_MAP) {
+    if (aliases.includes(lower)) return canonical;
+  }
+  return trimmed;
+}
+
+const getSpeechLangCode = (lang: string) => ({"Tiếng Anh":"en-US", "Tiếng Nhật":"ja-JP", "Tiếng Hàn":"ko-KR", "Tiếng Trung":"zh-CN", "Tiếng Pháp":"fr-FR", "Tiếng Đức":"de-DE"}[normalizeLanguageLabel(lang)] || "en-US");
 
 const safeText = (text: string) => text ? text.replace(/\?/g, (m, o, s) => (o > 0 && o < s.length - 1 && s[o-1].match(/[a-z]/i) && s[o+1].match(/[a-z]/i)) ? " " : m) : "";
 
@@ -128,7 +154,7 @@ function ReadingContextModal({ userId, cardId, targetWord, onClose }: { userId: 
               <div className="flex flex-col items-center transform scale-90 sm:scale-100">
                 <WikiCard3D 
                   card={cardData} 
-                  currentAwakenedStars={cardData.awakenedStars || 0}
+                  currentAwakenedStars={cardData.currentStar ?? cardData.awakenedStars ?? 0}
                   scale={0.7} 
                   onClick={() => {}}
                 />
@@ -176,29 +202,67 @@ function ReadingContextModal({ userId, cardId, targetWord, onClose }: { userId: 
 
 // --- MAIN PAGE ---
 export default function VocabularyPage() {
-  const { data: session } = useSession();
+  const { data: session, status } = useSession();
   const user = session?.user as any;
   const router = useRouter();
 
   const [vocabs, setVocabs] = useState<any[]>([]);
   const [isLoading, setIsLoading] = useState(true);
+  const [loadError, setLoadError] = useState<string | null>(null);
+  const [reloadTick, setReloadTick] = useState(0);
   const [searchQuery, setSearchQuery] = useState("");
   const [filterPos, setFilterPos] = useState("ALL");
   const [filterLang, setFilterLang] = useState("ALL");
   const [isLangMenuOpen, setIsLangMenuOpen] = useState(false);
   const langMenuRef = useRef<HTMLDivElement>(null);
   const [selectedContextVocab, setSelectedContextVocab] = useState<{cardId: number, word: string} | null>(null);
+  const [selectedPracticeVocab, setSelectedPracticeVocab] = useState<PronunciationTrainerVocabProp | null>(null);
 
   useEffect(() => {
-    (async () => {
-      if (!user?.id) return;
-      setIsLoading(true);
-      const res = await getUserVocabulary(user.id);
-      if (res?.success && res.data) setVocabs(res.data);
-      setIsLoading(false);
-    })();
     if ('speechSynthesis' in window) window.speechSynthesis.getVoices();
-  }, [user?.id]);
+  }, []);
+
+  useEffect(() => {
+    if (status === "loading") {
+      setIsLoading(true);
+      return;
+    }
+    if (status === "unauthenticated" || !user?.id) {
+      setVocabs([]);
+      setLoadError(null);
+      setIsLoading(false);
+      return;
+    }
+
+    let cancelled = false;
+    (async () => {
+      setIsLoading(true);
+      setLoadError(null);
+      try {
+        const res = await getUserVocabulary(user.id);
+        if (cancelled) return;
+        if (res?.success && Array.isArray(res.data)) {
+          setVocabs(res.data);
+          setLoadError(null);
+        } else {
+          setVocabs([]);
+          setLoadError(res?.message || "Không thể tải danh sách từ vựng. Vui lòng thử lại.");
+        }
+      } catch {
+        if (cancelled) return;
+        setVocabs([]);
+        setLoadError("Đã xảy ra lỗi khi tải danh sách từ vựng. Vui lòng thử lại.");
+      } finally {
+        if (!cancelled) {
+          setIsLoading(false);
+        }
+      }
+    })();
+
+    return () => {
+      cancelled = true;
+    };
+  }, [status, user?.id, reloadTick]);
 
   useEffect(() => {
     const clickOutside = (e: MouseEvent) => { if (langMenuRef.current && !langMenuRef.current.contains(e.target as Node)) setIsLangMenuOpen(false); };
@@ -209,12 +273,21 @@ export default function VocabularyPage() {
   // ĐÃ FIX: Chuẩn hóa trim() và toUpperCase() để tránh trùng lặp do khoảng trắng hay viết hoa thường
   const uniquePosList = useMemo(() => Array.from(new Set(vocabs.map(v => v.pos?.trim().toUpperCase()).filter(Boolean))).sort(), [vocabs]);
 
+  const availableLanguages = useMemo(() => {
+    const langs = new Set<string>(SUPPORTED_LANGUAGES);
+    for (const v of vocabs) {
+      const normalized = normalizeLanguageLabel(v.language);
+      if (normalized) langs.add(normalized);
+    }
+    return Array.from(langs);
+  }, [vocabs]);
+
   const filteredVocabs = useMemo(() => {
     const query = searchQuery.toLowerCase();
     return vocabs.filter(v => 
-      (v.word.toLowerCase().includes(query) || v.meaning.toLowerCase().includes(query)) &&
+      ((v.word || "").toLowerCase().includes(query) || (v.meaning || "").toLowerCase().includes(query)) &&
       (filterPos === "ALL" || v.pos?.trim().toUpperCase() === filterPos) &&
-      (filterLang === "ALL" || (v.language || "Tiếng Anh") === filterLang)
+      (filterLang === "ALL" || normalizeLanguageLabel(v.language) === filterLang)
     );
   }, [vocabs, searchQuery, filterPos, filterLang]);
 
@@ -231,7 +304,7 @@ export default function VocabularyPage() {
   };
 
   return (
-    <div className="relative flex flex-col h-[calc(100vh-64px)] bg-slate-50 dark:bg-[#050810] font-sans text-slate-900 dark:text-slate-100 overflow-hidden">
+    <div className="relative flex flex-col h-full bg-slate-50 dark:bg-[#050810] font-sans text-slate-900 dark:text-slate-100 overflow-hidden">
       <style dangerouslySetInnerHTML={{__html: `::-webkit-scrollbar { display: none !important; width: 0 !important; height: 0 !important; } * { scrollbar-width: none !important; -ms-overflow-style: none !important; }`}} />
 
       <div className="flex-1 overflow-y-auto p-4 md:p-6 lg:p-8">
@@ -262,7 +335,7 @@ export default function VocabularyPage() {
                         Mọi ngôn ngữ {filterLang === "ALL" && <Check size={16} />}
                       </button>
                       <div className="h-px bg-slate-100 dark:bg-slate-700/50 my-0.5 mx-2" />
-                      {SUPPORTED_LANGUAGES.map(lang => (
+                      {availableLanguages.map(lang => (
                         <button key={lang} onClick={() => { setFilterLang(lang); setIsLangMenuOpen(false); }} className={cn("w-full flex items-center justify-between px-3 py-2.5 rounded-lg text-sm font-bold transition-colors", filterLang === lang ? "bg-indigo-100 dark:bg-indigo-900/40 text-indigo-700 dark:text-indigo-400" : "text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-700")}>
                           {lang} {filterLang === lang && <Check size={16} />}
                         </button>
@@ -299,6 +372,30 @@ export default function VocabularyPage() {
           {/* LIST */}
           {isLoading ? (
             <div className="py-20 text-center text-slate-500 font-bold animate-pulse">Đang lật mở từ điển...</div>
+          ) : status === "unauthenticated" ? (
+            <div className="py-20 flex flex-col items-center justify-center text-slate-500 text-center">
+              <Layers className="w-16 h-16 mb-4 opacity-20" />
+              <p className="font-bold text-lg text-slate-700 dark:text-slate-200">Vui lòng đăng nhập để xem kho từ vựng của bạn.</p>
+              <button
+                type="button"
+                onClick={() => router.push("/login")}
+                className="mt-4 px-5 py-2.5 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white font-bold text-sm transition-colors"
+              >
+                Đăng nhập
+              </button>
+            </div>
+          ) : loadError ? (
+            <div className="py-20 flex flex-col items-center justify-center text-slate-500 text-center">
+              <Layers className="w-16 h-16 mb-4 text-rose-400/50" />
+              <p className="font-bold text-lg text-rose-600 dark:text-rose-400">{loadError}</p>
+              <button
+                type="button"
+                onClick={() => setReloadTick((prev) => prev + 1)}
+                className="mt-4 px-5 py-2.5 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white font-bold text-sm transition-colors"
+              >
+                Thử lại
+              </button>
+            </div>
           ) : filteredVocabs.length === 0 ? (
             <div className="py-20 flex flex-col items-center justify-center text-slate-500">
               <Layers className="w-16 h-16 mb-4 opacity-20" />
@@ -309,6 +406,8 @@ export default function VocabularyPage() {
             <div className="grid grid-cols-[repeat(auto-fill,minmax(280px,1fr))] gap-4 sm:gap-5 lg:gap-6 animate-in slide-in-from-bottom-4">
               {filteredVocabs.map((v, i) => {
                 const { phonetic, pron, exp } = parseVocabDesc(v.englishDesc);
+                const languageCheck = classifyVocabularyLanguage(v.language, v.word);
+                const canPracticePronunciation = languageCheck.status === "supported";
                 return (
                   <div key={i} className="bg-white dark:bg-[#111827] border border-slate-200 dark:border-slate-800 rounded-2xl p-5 shadow-sm hover:shadow-md hover:border-indigo-300 dark:hover:border-indigo-700/50 transition-all flex flex-col group">
                     <div className="flex justify-between items-start mb-3">
@@ -330,11 +429,41 @@ export default function VocabularyPage() {
                       {exp && <p className="text-xs text-slate-500 dark:text-slate-400 italic line-clamp-3 leading-relaxed">{exp}</p>}
                     </div>
 
-                    <div className="mt-auto pt-3 border-t border-slate-100 dark:border-slate-800/80 flex items-center justify-between">
-                      <button onClick={() => setSelectedContextVocab({ cardId: v.cardId, word: v.word })} className="flex items-center gap-1.5 text-[10px] font-bold text-slate-400 hover:text-indigo-500 dark:hover:text-indigo-400 transition-colors group/link w-fit outline-none text-left">
-                        <BookOpen size={12} /><span className="uppercase tracking-widest truncate max-w-[150px]">{safeText(v.cardTitle)}</span>
+                    <div className="mt-auto pt-3 border-t border-slate-100 dark:border-slate-800/80 flex items-center justify-between gap-2">
+                      <button onClick={() => setSelectedContextVocab({ cardId: v.cardId, word: v.word })} className="flex items-center gap-1.5 text-[10px] font-bold text-slate-400 hover:text-indigo-500 dark:hover:text-indigo-400 transition-colors group/link min-w-0 outline-none text-left">
+                        <BookOpen size={12} className="shrink-0" /><span className="uppercase tracking-widest truncate max-w-[125px]">{safeText(v.cardTitle)}</span>
                       </button>
-                      <span className="text-[9px] font-bold text-slate-300 dark:text-slate-600 uppercase bg-slate-50 dark:bg-slate-800/50 px-1.5 py-0.5 rounded">{v.language || "Tiếng Anh"}</span>
+                      <div className="flex items-center gap-1.5 shrink-0">
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setSelectedPracticeVocab({
+                              id: v.id,
+                              cardId: v.cardId,
+                              word: v.word,
+                              meaning: v.meaning,
+                              pos: v.pos,
+                              englishDesc: v.englishDesc,
+                              language: v.language ?? null,
+                              cardTitle: v.cardTitle,
+                            })
+                          }
+                          title={
+                            canPracticePronunciation
+                              ? "Luyện phát âm tiếng Anh"
+                              : "Ngôn ngữ này hiện chưa được hỗ trợ đánh giá phát âm"
+                          }
+                          className={cn(
+                            "inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-[11px] font-black transition-colors border",
+                            canPracticePronunciation
+                              ? "bg-indigo-50 dark:bg-indigo-900/30 hover:bg-indigo-100 dark:hover:bg-indigo-900/50 text-indigo-700 dark:text-indigo-300 border-indigo-200/70 dark:border-indigo-800/60"
+                              : "bg-slate-100 dark:bg-slate-800/70 hover:bg-slate-200/80 dark:hover:bg-slate-800 text-slate-500 dark:text-slate-400 border-slate-200 dark:border-slate-700"
+                          )}
+                        >
+                          <Mic size={12} /> Luyện phát âm
+                        </button>
+                        <span className="text-[9px] font-bold text-slate-300 dark:text-slate-600 uppercase bg-slate-50 dark:bg-slate-800/50 px-1.5 py-0.5 rounded">{v.language || "Chưa rõ"}</span>
+                      </div>
                     </div>
                   </div>
                 );
@@ -345,6 +474,12 @@ export default function VocabularyPage() {
       </div>
 
       {selectedContextVocab && <ReadingContextModal userId={user?.id} cardId={selectedContextVocab.cardId} targetWord={selectedContextVocab.word} onClose={() => setSelectedContextVocab(null)} />}
+      {selectedPracticeVocab && (
+        <PronunciationTrainerModal
+          vocab={selectedPracticeVocab}
+          onClose={() => setSelectedPracticeVocab(null)}
+        />
+      )}
     </div>
   );
 }

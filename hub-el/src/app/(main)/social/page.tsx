@@ -22,12 +22,14 @@ import {
 } from '@/actions/social/social';
 import { io, Socket } from 'socket.io-client';
 
-import { updateTaskProgressAction } from '@/actions/quests/progress';
 import ChatRightSidebar from './components/ChatRightSidebar';
 import ChatModals from './components/ChatModals';
 import ConfirmHoldDialog, { ConfirmDialogState } from './components/ConfirmHoldDialog';
 import { RollingActionButton } from '../dashboard/LucianPrimitives';
 import '../dashboard/lucian-dashboard.css';
+import { getFreshUserStatsAction } from '@/actions/user/learning';
+import { dispatchAuthoritativeUserSync } from '@/lib/user-sync-events';
+import { getCardRarityToken } from '@/lib/card-theme';
 
 const METEORS = [
   { top: '8%', left: '25%', len: '140px', dur: '4.8s', del: '0.2s' },
@@ -64,7 +66,15 @@ export default function SocialChatPage() {
 
   useEffect(() => {
      const saved = localStorage.getItem('hubel_muted_users');
-     if (saved) setMutedUsers(JSON.parse(saved));
+     if (!saved) return;
+     try {
+       const parsed = JSON.parse(saved);
+       if (Array.isArray(parsed)) {
+         setMutedUsers(parsed.filter((item): item is string => typeof item === "string"));
+       }
+     } catch {
+       localStorage.removeItem('hubel_muted_users');
+     }
   }, []);
 
   const handleToggleMute = () => {
@@ -204,12 +214,22 @@ export default function SocialChatPage() {
         const currentPartner = activeFriendRef.current;
         const isCurrentChat = currentPartner && (
            (currentPartner.isGroup && newMessage.groupId === currentPartner.id) || 
-           (!currentPartner.isGroup && currentPartner.id === newMessage.senderId)
+           (!currentPartner.isGroup && (
+             currentPartner.id === newMessage.senderId ||
+             (newMessage.senderId === currentUserId && currentPartner.id === newMessage.receiverId)
+           ))
         );
 
         if (isCurrentChat) {
             setMessages((prev) => {
-                if (prev.find(m => m.id === newMessage.id)) return prev;
+                const existingIndex = newMessage.id
+                  ? prev.findIndex((m) => m.id === newMessage.id)
+                  : -1;
+                if (existingIndex !== -1) {
+                  const next = [...prev];
+                  next[existingIndex] = newMessage;
+                  return next;
+                }
                 return [...prev, newMessage];
             });
             setTimeout(() => messagesEndRef.current?.scrollIntoView({ behavior: "smooth" }), 100);
@@ -268,7 +288,6 @@ export default function SocialChatPage() {
           if (isGroup) socket.emit("send_message", { receiverId: `group_${groupId}`, message: { ...res.data, senderName: session?.user?.name, senderAvatar: session?.user?.image, groupId } });
           else socket.emit("send_message", { receiverId: activeFriend.id, message: { ...res.data, senderName: session?.user?.name, senderAvatar: session?.user?.image } });
       }
-      updateTaskProgressAction(currentUserId, "MESSAGE_SEND", 1);
     } else { showNotification("Lỗi gửi tin", "error"); }
     setIsSending(false);
   };
@@ -300,7 +319,6 @@ export default function SocialChatPage() {
                     if (isGroup) socket.emit("send_message", { receiverId: `group_${groupId}`, message: res.data });
                     else socket.emit("send_message", { receiverId: activeFriend.id, message: res.data });
                 }
-                updateTaskProgressAction(currentUserId, "MESSAGE_SEND", 1);
             } else showNotification(res.error, "error");
         } catch (error) { showNotification("Lỗi mạng", "error"); } 
         finally { setIsSending(false); if (imageInputRef.current) imageInputRef.current.value = ""; }
@@ -346,7 +364,6 @@ export default function SocialChatPage() {
               if (isGroup) socket.emit("send_message", { receiverId: `group_${activeFriend.id}`, message: { ...res.data, senderName: session?.user?.name, senderAvatar: session?.user?.image, groupId: activeFriend.id } });
               else socket.emit("send_message", { receiverId: activeFriend.id, message: { ...res.data, senderName: session?.user?.name, senderAvatar: session?.user?.image } });
           }
-          updateTaskProgressAction(currentUserId, "MESSAGE_SEND", 1);
       } else showNotification("Lỗi gửi quà", "error");
       setIsSending(false);
   };
@@ -362,6 +379,13 @@ export default function SocialChatPage() {
               if (activeFriend.isGroup) socket.emit("send_message", { receiverId: `group_${activeFriend.id}`, message: (res as any).data });
               else socket.emit("send_message", { receiverId: activeFriend.id, message: (res as any).data });
           }
+          const freshStats = (res as any).stardust ? await getFreshUserStatsAction().catch(() => null) : null;
+          dispatchAuthoritativeUserSync({
+            profile: freshStats ?? null,
+            refreshInventory: true,
+            inventoryDetail: { source: "gift", cardId: Number(card.id) },
+            triggerAchievementsCheck: true,
+          });
       } else {
           showNotification((res as any).error || "Lỗi mở quà", "error");
           if ((res as any).error === "Người gửi không còn sở hữu thẻ này nữa.") fetchMessages();
@@ -522,10 +546,8 @@ export default function SocialChatPage() {
       onConfirm: async () => {
         const res = await leaveChatGroupAction(group.id, currentUserId);
         if (res.success) {
-          const sysText = `[SYS:LEAVE:${currentUserId}] ${session?.user?.name} đã rời khỏi nhóm`;
-          const msgRes = await sendMessageAction(currentUserId, null, sysText, "TEXT", undefined, false, group.id);
-          if (msgRes.success && socket) {
-            socket.emit("send_message", { receiverId: `group_${group.id}`, message: { ...msgRes.data, groupId: group.id } });
+          if ("leaveMessage" in res && res.leaveMessage && socket) {
+            socket.emit("send_message", { receiverId: `group_${group.id}`, message: { ...res.leaveMessage, groupId: group.id } });
           }
           showNotification("Đã rời nhóm", "success");
           setActiveFriend(null);
@@ -598,7 +620,7 @@ export default function SocialChatPage() {
     : chatList;
 
   return (
-    <div className="ux dash-bg-gradient h-[calc(100dvh-80px)] w-full flex text-[var(--ux-ink)] overflow-hidden relative pb-[70px] md:pb-0">
+    <div className="ux dash-bg-gradient h-full w-full flex text-[var(--ux-ink)] overflow-hidden relative pb-[70px] md:pb-0">
       {/* Hiệu ứng sao băng chạy nền */}
       <div className="dash-meteors" aria-hidden="true">
         {METEORS.map((m, idx) => (
@@ -881,13 +903,12 @@ export default function SocialChatPage() {
                                                       </div>
                                                   );
                                               }
-                                              const rarityColors: Record<string, string> = { N: "bg-slate-500", R: "bg-blue-500", SR: "bg-purple-500", SSR: "bg-amber-500", UR: "bg-red-500", LR: "bg-cyan-500", MR: "bg-emerald-500" };
-                                              const badgeColor = rarityColors[card.rarity] || "bg-slate-500";
+                                              const badgeColor = getCardRarityToken(card.rarity).badgeClass;
                                               return (
                                                   <>
                                                       <div className="relative w-full aspect-square bg-[var(--ux-surface-3)]">
                                                           {card.imageUrl ? <img src={card.imageUrl} className="w-full h-full object-cover" /> : <div className="w-full h-full flex items-center justify-center text-[var(--ux-ink-3)] text-xs font-medium">Wiki</div>}
-                                                          <div className={cn("absolute top-2 right-2 px-2 py-0.5 rounded-md font-semibold text-[10px] text-white", badgeColor)}>{card.rarity}</div>
+                                                          <div className={cn("absolute top-2 right-2 px-2 py-0.5 rounded-md font-semibold text-[10px]", badgeColor)}>{card.rarity}</div>
                                                           {msg.isGiftCard && card.claimed && <div className="absolute top-2 left-2 bg-black/65 text-white text-[10px] font-medium px-2 py-0.5 rounded-md flex items-center gap-1"><CheckCircle2 className="w-3 h-3 text-[var(--ux-mint)]" /> Đã nhận</div>}
                                                       </div>
                                                       <div className="p-2.5 text-center border-t border-[var(--ux-line)]"><p className="font-medium text-xs text-[var(--ux-ink)] truncate">{card.title}</p><p className="text-[11px] text-[var(--ux-ink-3)] mt-0.5">{msg.isGiftCard ? "Đã lưu vào bộ sưu tập" : "Nhấn để xem chi tiết"}</p></div>

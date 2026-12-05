@@ -2,14 +2,43 @@
 
 import React, { useEffect, useState } from "react";
 import { ArrowRight, CheckCircle, Loader2, Sparkles, XCircle, Zap } from "lucide-react";
-import { generateNextAdaptiveQuestionAction } from "@/actions/quiz/ai";
+import {
+  answerQuizQuestionAction,
+  nextQuizSessionQuestionAction,
+} from "@/actions/quiz/ai";
+
+export interface AdaptiveQuizQuestion {
+  id: string;
+  questionText: string;
+  optionA: string;
+  optionB: string;
+  optionC: string;
+  optionD: string;
+  correctAnswer?: string;
+  explanation?: string;
+}
+
+function getOptionText(q: AdaptiveQuizQuestion, opt: string): string {
+  switch (opt) {
+    case "A":
+      return q.optionA;
+    case "B":
+      return q.optionB;
+    case "C":
+      return q.optionC;
+    case "D":
+      return q.optionD;
+    default:
+      return "";
+  }
+}
 
 interface AdaptiveVideoQuizProps {
-  videoId: string;
-  userId: string;
+  sessionId: string;
+  initialDifficulty?: number;
   totalCount: number;
-  questions: any[];
-  onQuestionsChange: (questions: any[]) => void;
+  questions: AdaptiveQuizQuestion[];
+  onQuestionsChange: (questions: AdaptiveQuizQuestion[]) => void;
   userAnswers: Record<number, string>;
   onUserAnswersChange: (answers: Record<number, string>) => void;
   hasSubmitted: boolean;
@@ -42,8 +71,8 @@ const DIFFICULTY_META: Record<number, { label: string; className: string }> = {
 };
 
 export function AdaptiveVideoQuiz({
-  videoId,
-  userId,
+  sessionId,
+  initialDifficulty = 2,
   totalCount,
   questions,
   onQuestionsChange,
@@ -55,65 +84,91 @@ export function AdaptiveVideoQuiz({
   onError,
 }: AdaptiveVideoQuizProps) {
   const [currentIndex, setCurrentIndex] = useState(0);
-  const [difficultyLevel, setDifficultyLevel] = useState(2);
-  const [questionDifficulties, setQuestionDifficulties] = useState<Record<number, number>>({ 0: 2 });
+  const [difficultyLevel, setDifficultyLevel] = useState(initialDifficulty);
+  const [questionDifficulties, setQuestionDifficulties] = useState<Record<number, number>>({
+    0: initialDifficulty,
+  });
   const [isLoadingNext, setIsLoadingNext] = useState(false);
+  const [isCheckingAnswer, setIsCheckingAnswer] = useState(false);
 
-  // Reset trạng thái khi tạo bộ câu hỏi mới
+  // Reset trạng thái khi tạo phiên làm bài mới
   useEffect(() => {
-    if (questions.length <= 1 && Object.keys(userAnswers).length === 0) {
-      setCurrentIndex(0);
-      setDifficultyLevel(2);
-      setQuestionDifficulties({ 0: 2 });
-      setIsLoadingNext(false);
-    }
-  }, [questions.length, userAnswers]);
+    setCurrentIndex(0);
+    setDifficultyLevel(initialDifficulty);
+    setQuestionDifficulties({ 0: initialDifficulty });
+    setIsLoadingNext(false);
+    setIsCheckingAnswer(false);
+  }, [sessionId, initialDifficulty]);
 
   if (!questions || questions.length === 0) return null;
 
   const currentQuestion = questions[currentIndex];
   const selectedOpt = userAnswers[currentIndex];
-  const isAnswered = selectedOpt !== undefined;
+  const isAnswered = selectedOpt !== undefined && Boolean(currentQuestion?.correctAnswer);
   const isCurrentCorrect = selectedOpt === currentQuestion?.correctAnswer;
   const currentDiff = questionDifficulties[currentIndex] ?? difficultyLevel;
   const diffMeta = DIFFICULTY_META[currentDiff] || DIFFICULTY_META[2];
   const isLastQuestion = currentIndex + 1 >= totalCount;
 
-  const handleSelectOption = (opt: string) => {
-    if (hasSubmitted || isAnswered || isLoadingNext) return;
-    onUserAnswersChange({ ...userAnswers, [currentIndex]: opt });
+  const handleSelectOption = async (opt: string) => {
+    if (hasSubmitted || isAnswered || isLoadingNext || isCheckingAnswer) return;
+    if (!sessionId || !currentQuestion?.id) {
+      onError?.("Phiên làm bài không hợp lệ!");
+      return;
+    }
+
+    setIsCheckingAnswer(true);
+    try {
+      const res = await answerQuizQuestionAction({
+        sessionId,
+        questionId: currentQuestion.id,
+        selectedOption: opt,
+      });
+
+      if (res.success) {
+        const verified = res.data;
+        const updatedQuestions = questions.map((q, idx) =>
+          idx === currentIndex
+            ? {
+                ...q,
+                correctAnswer: verified.correctAnswer,
+                explanation: verified.explanation,
+              }
+            : q
+        );
+        onQuestionsChange(updatedQuestions);
+        onUserAnswersChange({ ...userAnswers, [currentIndex]: opt });
+      } else {
+        onError?.(res.error || "Không thể xác minh câu trả lời!");
+      }
+    } catch {
+      onError?.("Lỗi kết nối khi xác minh câu trả lời!");
+    } finally {
+      setIsCheckingAnswer(false);
+    }
   };
 
   const handleNextQuestion = async () => {
-    if (!isAnswered || isLoadingNext) return;
+    if (!isAnswered || isLoadingNext || isCheckingAnswer) return;
 
-    // Nếu câu tiếp theo đã được tạo sẵn (trong trường hợp hiếm), chuyển luôn
+    // Nếu câu tiếp theo đã được tạo sẵn (ví dụ khi khôi phục phiên), chuyển luôn
     if (currentIndex + 1 < questions.length) {
       setCurrentIndex(currentIndex + 1);
       return;
     }
 
-    const nextLevel = isCurrentCorrect
-      ? Math.min(5, currentDiff + 1)
-      : Math.max(1, currentDiff - 1);
-
     setIsLoadingNext(true);
     try {
-      const previousTexts = questions.map((q) => q.questionText).filter(Boolean);
-      const res = await generateNextAdaptiveQuestionAction(
-        userId,
-        videoId,
-        nextLevel,
-        previousTexts
-      );
+      const res = await nextQuizSessionQuestionAction({ sessionId });
 
-      if (res.success && res.data) {
+      if (res.success) {
         const nextIdx = questions.length;
-        onQuestionsChange([...questions, res.data]);
-        setDifficultyLevel(res.difficultyLevel ?? nextLevel);
+        const nextLevel = res.data.difficultyLevel ?? difficultyLevel;
+        onQuestionsChange([...questions, res.data.question]);
+        setDifficultyLevel(nextLevel);
         setQuestionDifficulties((prev) => ({
           ...prev,
-          [nextIdx]: res.difficultyLevel ?? nextLevel,
+          [nextIdx]: nextLevel,
         }));
         setCurrentIndex(nextIdx);
       } else {
@@ -135,7 +190,7 @@ export function AdaptiveVideoQuiz({
         </h3>
 
         <div className="space-y-6">
-          {questions.map((q: any, index: number) => {
+          {questions.map((q: AdaptiveQuizQuestion, index: number) => {
             const isUserCorrect = userAnswers[index] === q.correctAnswer;
             const qDiff = DIFFICULTY_META[questionDifficulties[index] ?? 2] || DIFFICULTY_META[2];
             return (
@@ -157,7 +212,8 @@ export function AdaptiveVideoQuiz({
 
                 <div className="grid grid-cols-1 md:grid-cols-2 gap-3 text-sm">
                   {["A", "B", "C", "D"].map((opt) => {
-                    if (!q[`option${opt}`]) return null;
+                    const optText = getOptionText(q, opt);
+                    if (!optText) return null;
                     const isSelected = userAnswers[index] === opt;
                     const isCorrectOpt = q.correctAnswer === opt;
                     let btnStyle =
@@ -175,7 +231,7 @@ export function AdaptiveVideoQuiz({
                         className={`p-4 rounded-xl border text-left flex justify-between items-center ${btnStyle}`}
                       >
                         <span>
-                          <span className="font-bold mr-1 opacity-80">{opt}.</span> {q[`option${opt}`]}
+                          <span className="font-bold mr-1 opacity-80">{opt}.</span> {optText}
                         </span>
                         {isCorrectOpt && <CheckCircle className="w-5 h-5 shrink-0" />}
                         {isSelected && !isCorrectOpt && <XCircle className="w-5 h-5 shrink-0" />}
@@ -243,7 +299,8 @@ export function AdaptiveVideoQuiz({
 
           <div className="grid grid-cols-1 md:grid-cols-2 gap-3 text-sm">
             {["A", "B", "C", "D"].map((opt) => {
-              if (!currentQuestion[`option${opt}`]) return null;
+              const optText = getOptionText(currentQuestion, opt);
+              if (!optText) return null;
               const isSelected = selectedOpt === opt;
               const isCorrectOpt = currentQuestion.correctAnswer === opt;
 
@@ -267,12 +324,12 @@ export function AdaptiveVideoQuiz({
                 <button
                   key={opt}
                   onClick={() => handleSelectOption(opt)}
-                  disabled={isAnswered || isLoadingNext}
+                  disabled={isAnswered || isLoadingNext || isCheckingAnswer}
                   className={`p-4 rounded-xl border text-left flex justify-between items-center transition-all ${btnStyle}`}
                 >
                   <span>
                     <span className="font-bold mr-1 opacity-80">{opt}.</span>{" "}
-                    {currentQuestion[`option${opt}`]}
+                    {optText}
                   </span>
                   {isAnswered && isCorrectOpt && <CheckCircle className="w-5 h-5 shrink-0" />}
                   {isAnswered && isSelected && !isCorrectOpt && <XCircle className="w-5 h-5 shrink-0" />}

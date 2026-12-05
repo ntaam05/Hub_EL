@@ -1,28 +1,85 @@
 // src/components/features/achievements/achievement-toast.tsx
 "use client";
 
-import { useEffect, useState } from "react";
-import { usePathname } from "next/navigation";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { useSession } from "next-auth/react";
 import { checkAndGetAchievements } from "@/actions/achievements";
 import { Trophy, X } from "lucide-react";
 import { ACHIEVEMENT_LIST, TIER_STYLES } from "@/config/achievements";
 import { cn } from "@/lib/utils";
 
+interface AchievementToastItem {
+  id: string;
+  title?: string;
+  tier?: number;
+}
+
+interface CheckAchievementsResponse {
+  success: boolean;
+  newlyUnlocked?: AchievementToastItem[];
+  earnedXP?: number;
+  earnedCoins?: number;
+  earnedEnergy?: number;
+}
+
 export function GlobalAchievementToast() {
   const { data: session } = useSession();
-  const pathname = usePathname();
-  const [queue, setQueue] = useState<any[]>([]);
+  const [queue, setQueue] = useState<AchievementToastItem[]>([]);
+  const isCheckingRef = useRef(false);
+  const userId = session?.user?.id;
+
+  const triggerCheck = useCallback(async () => {
+    if (!userId || isCheckingRef.current) return;
+    isCheckingRef.current = true;
+    try {
+      const res = (await checkAndGetAchievements(userId)) as CheckAchievementsResponse;
+      const newlyUnlocked = res?.newlyUnlocked;
+      if (res?.success && Array.isArray(newlyUnlocked) && newlyUnlocked.length > 0) {
+        setQueue((prev) => [...prev, ...newlyUnlocked]);
+
+        const xpDelta = Number(res.earnedXP) || 0;
+        const coinsDelta = Number(res.earnedCoins) || 0;
+        const energyDelta = Number(res.earnedEnergy) || 0;
+        if (xpDelta > 0 || coinsDelta > 0 || energyDelta > 0) {
+          window.dispatchEvent(
+            new CustomEvent("updateUserStats", {
+              detail: {
+                xpDelta,
+                coinsDelta,
+                energyDelta,
+                fromAchievementToast: true,
+              },
+            })
+          );
+        }
+      }
+    } finally {
+      isCheckingRef.current = false;
+    }
+  }, [userId]);
 
   useEffect(() => {
-    if (!session?.user?.id) return;
-    
-    checkAndGetAchievements(session.user.id).then(res => {
-      if (res.success && res.newlyUnlocked && res.newlyUnlocked.length > 0) {
-        setQueue(prev => [...prev, ...res.newlyUnlocked]);
-      }
-    });
-  }, [pathname, session?.user?.id]);
+    if (!userId) return;
+    triggerCheck();
+
+    let debounceTimer: ReturnType<typeof setTimeout> | null = null;
+    const scheduleCheck = (e: Event) => {
+      const detail = (e as CustomEvent)?.detail;
+      if (detail?.fromAchievementToast) return;
+      if (debounceTimer) clearTimeout(debounceTimer);
+      debounceTimer = setTimeout(() => {
+        triggerCheck();
+      }, 250);
+    };
+
+    window.addEventListener("updateUserStats", scheduleCheck);
+    window.addEventListener("checkAchievements", scheduleCheck);
+    return () => {
+      if (debounceTimer) clearTimeout(debounceTimer);
+      window.removeEventListener("updateUserStats", scheduleCheck);
+      window.removeEventListener("checkAchievements", scheduleCheck);
+    };
+  }, [userId, triggerCheck]);
 
   useEffect(() => {
     if (queue.length > 0) {

@@ -1,7 +1,6 @@
 "use client";
 
 import React, { useState, useEffect } from "react";
-import { useSession } from "next-auth/react";
 import { 
   ShieldAlert, AlertTriangle, Ban, 
   Loader2, PlayCircle, X, CheckSquare, Clock, ShieldCheck,
@@ -15,9 +14,6 @@ import {
 } from "@/actions/admin/moderation";
 
 export default function ModerationPage() {
-  const { data: session } = useSession();
-  const adminName = session?.user?.name || "Admin";
-
   const [activeTab, setActiveTab] = useState<"REPORTS" | "BANNED">("REPORTS");
   const [reports, setReports] = useState<any[]>([]);
   const [bannedVideos, setBannedVideos] = useState<any[]>([]); 
@@ -54,7 +50,7 @@ export default function ModerationPage() {
 
   const handleIgnore = async (videoId: string) => {
     setIsProcessing(videoId);
-    const res = await resolveReportGroupAction(videoId, "IGNORE", adminName);
+    const res = await resolveReportGroupAction(videoId, "IGNORE");
     if (res.success) {
       showNotification("Đã bỏ qua báo cáo", "success");
       setReports(prev => prev.filter(r => r.videoId !== videoId));
@@ -71,7 +67,7 @@ export default function ModerationPage() {
     setIsProcessing(videoId);
 
     if (type === "BAN") {
-      const res = await resolveReportGroupAction(videoId, "BAN", adminName);
+      const res = await resolveReportGroupAction(videoId, "BAN");
       if (res.success) {
         showNotification("Đã cấm video thành công!", "success");
         setReports(prev => prev.filter(r => r.videoId !== videoId));

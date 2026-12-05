@@ -2,13 +2,14 @@
 
 import { X, Info, Sparkles, ShieldCheck, Repeat } from "lucide-react";
 import { cn } from "@/lib/utils"; // Import hàm cn từ file utils của bạn
+import { getCardRarityToken } from "@/lib/card-theme";
 
 export function InfoModal({ onClose }: { onClose: () => void }) {
   return (
     <div className="absolute inset-0 z-50 bg-slate-900/40 dark:bg-black/90 backdrop-blur-md flex justify-center items-center p-4 animate-in fade-in duration-200">
       
-      {/* Container: Max chiều cao 90vh trên mobile để dễ cuộn, 85vh trên PC */}
-      <div className="bg-slate-50 dark:bg-[#0d0d12] border border-slate-200 dark:border-white/10 w-full max-w-5xl max-h-[90vh] lg:max-h-[85vh] rounded-3xl shadow-[0_0_50px_rgba(0,0,0,0.2)] dark:shadow-[0_0_50px_rgba(0,0,0,0.5)] flex flex-col overflow-hidden animate-in zoom-in-95">
+      {/* Container: Co giãn an toàn trong modal overlay, tránh tràn dọc trên laptop 768px */}
+      <div className="bg-slate-50 dark:bg-[#0d0d12] border border-slate-200 dark:border-white/10 w-full max-w-5xl max-h-full rounded-3xl shadow-[0_0_50px_rgba(0,0,0,0.2)] dark:shadow-[0_0_50px_rgba(0,0,0,0.5)] flex flex-col overflow-hidden animate-in zoom-in-95">
         
         {/* Header */}
         <div className="relative flex justify-between items-center p-5 lg:px-8 border-b border-slate-200 dark:border-white/5 bg-white dark:bg-transparent dark:bg-gradient-to-r dark:from-blue-950/20 dark:via-transparent dark:to-purple-950/20 shrink-0">
@@ -28,8 +29,8 @@ export function InfoModal({ onClose }: { onClose: () => void }) {
           </button>
         </div>
 
-        {/* Nội dung: overflow-y-auto (cho Mobile cuộn) và lg:overflow-hidden (cho PC cố định) */}
-        <div className="flex-1 p-5 lg:p-8 bg-slate-50 dark:bg-transparent dark:bg-[radial-gradient(circle_at_50%_0%,_rgba(56,189,248,0.03)_0%,_transparent_50%)] overflow-y-auto lg:overflow-hidden custom-scrollbar">
+        {/* Nội dung: cho phép cuộn mượt nếu chiều cao viewport thấp (ví dụ 1366x768) */}
+        <div className="flex-1 min-h-0 p-5 lg:p-8 bg-slate-50 dark:bg-transparent dark:bg-[radial-gradient(circle_at_50%_0%,_rgba(56,189,248,0.03)_0%,_transparent_50%)] overflow-y-auto custom-scrollbar">
           <div className="grid grid-cols-1 lg:grid-cols-12 gap-8 lg:gap-10 items-start lg:h-full">
             
             {/* Cột trái: Cơ chế & Quy tắc */}
@@ -42,9 +43,9 @@ export function InfoModal({ onClose }: { onClose: () => void }) {
                 <div className="grid grid-cols-2 gap-3 lg:gap-4">
                   {[
                     { label: "Tiêu tốn", value: "100 Xu", color: "text-slate-800 dark:text-white" },
-                    { label: "Bảo hiểm SR", value: "10 Lần", color: "text-purple-600 dark:text-purple-400" },
-                    { label: "Bảo hiểm SSR", value: "50 Lần", color: "text-yellow-600 dark:text-yellow-400" },
-                    { label: "Bảo hiểm UR", value: "120 Lần", color: "text-red-600 dark:text-red-500" },
+                    { label: "Bảo hiểm SR", value: "10 Lần", color: getCardRarityToken("SR").textClass },
+                    { label: "Bảo hiểm SSR", value: "50 Lần", color: getCardRarityToken("SSR").textClass },
+                    { label: "Bảo hiểm UR", value: "120 Lần", color: getCardRarityToken("UR").textClass },
                   ].map((item, i) => (
                     <div key={i} className="flex flex-col p-3 lg:p-4 rounded-xl bg-white dark:bg-white/[0.03] border border-slate-200 dark:border-white/5 shadow-sm dark:shadow-none">
                       <span className="text-xs text-slate-500 dark:text-white/40 font-bold uppercase mb-1">{item.label}</span>
@@ -86,13 +87,13 @@ export function InfoModal({ onClose }: { onClose: () => void }) {
                   </thead>
                   <tbody className="text-sm font-bold">
                     {[
-                      { rank: "MR", rate: "0.05%", desc: "Cực kỳ dài", color: "bg-gradient-to-r from-red-500 via-yellow-400 to-purple-500 text-transparent bg-clip-text" },
-                      { rank: "LR", rate: "0.15%", desc: "Siêu dài", color: "text-pink-600 dark:text-pink-500" },
-                      { rank: "UR", rate: "0.80%", desc: "Rất dài", color: "text-red-600 dark:text-red-500" },
-                      { rank: "SSR", rate: "4.00%", desc: "Dài", color: "text-yellow-600 dark:text-yellow-500" },
-                      { rank: "SR", rate: "15.0%", desc: "Khá dài", color: "text-purple-600 dark:text-purple-400" },
-                      { rank: "R", rate: "30.0%", desc: "Trung bình", color: "text-blue-600 dark:text-blue-400" },
-                      { rank: "N", rate: "50.0%", desc: "Cơ bản", color: "text-slate-500 dark:text-white/60" },
+                      { rank: "MR", rate: "0.05%", desc: "Cực kỳ dài", color: getCardRarityToken("MR").textClass },
+                      { rank: "LR", rate: "0.15%", desc: "Siêu dài", color: getCardRarityToken("LR").textClass },
+                      { rank: "UR", rate: "0.80%", desc: "Rất dài", color: getCardRarityToken("UR").textClass },
+                      { rank: "SSR", rate: "4.00%", desc: "Dài", color: getCardRarityToken("SSR").textClass },
+                      { rank: "SR", rate: "15.0%", desc: "Khá dài", color: getCardRarityToken("SR").textClass },
+                      { rank: "R", rate: "30.0%", desc: "Trung bình", color: getCardRarityToken("R").textClass },
+                      { rank: "N", rate: "50.0%", desc: "Cơ bản", color: getCardRarityToken("N").textClass },
                     ].map((row, i) => (
                       <tr key={i} className="border-t border-slate-100 dark:border-white/5 hover:bg-slate-50 dark:hover:bg-white/[0.03] transition-colors">
                         <td className="px-4 py-3 lg:py-0">

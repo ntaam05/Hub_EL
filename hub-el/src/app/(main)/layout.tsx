@@ -4,16 +4,16 @@ import { MobileNav } from "@/components/layout/mobile-nav";
 
 export default function MainLayout({ children }: { children: React.ReactNode }) {
   return (
-    <div className="flex h-screen overflow-hidden bg-slate-50 dark:bg-slate-950">
+    <div className="fixed inset-0 md:static flex h-dvh overflow-hidden bg-slate-50 dark:bg-slate-950">
       {/* Sidebar - Cố định bên trái trên Desktop */}
       <Sidebar />
 
-      <div className="flex-1 flex flex-col relative min-w-0 h-full">
+      <div className="flex-1 flex flex-col relative min-w-0 min-h-0 h-full">
         {/* Header - Thanh trên cùng cố định */}
         <Header />
 
         {/* Vùng nội dung*/}
-        <main className="flex-1 overflow-y-auto overflow-x-hidden scroll-smooth relative">
+        <main className="flex-1 min-h-0 overflow-y-auto overflow-x-hidden scroll-smooth relative">
           {children}
         </main>
       </div>

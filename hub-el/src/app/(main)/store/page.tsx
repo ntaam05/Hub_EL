@@ -7,7 +7,11 @@ import {
 } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { useSession } from "next-auth/react";
-import { exchangeResources } from "@/actions/store";
+import {
+  checkMoMoPaymentStatusAction,
+  createMoMoPaymentAction,
+  exchangeResources,
+} from "@/actions/store";
 
 const CORE_VIP_FEATURES = [
   "Năng lượng tối đa +50", 
@@ -46,47 +50,116 @@ export default function StorePage() {
     const orderId = params.get("orderId");
 
     if (status === "success" && orderId) {
-      setLoadingId("VERIFYING"); 
+      let active = true;
+      setLoadingId("VERIFYING");
 
-      fetch("/api/momo/check-status", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" }, 
-        body: JSON.stringify({ orderId })
-      }).then((res) => res.json())
-        .then((data) => {
-          if (data.success) {
-            setNotification({ msg: "Thanh toán thành công! Tài khoản đã được cập nhật.", type: 'success' });
-            update(); 
-            
-            // 🚨 ĐÃ FIX: Không reload trang nữa. Xóa rác trên URL để user ấn F5 không bị check lại
-            window.history.replaceState(null, '', '/store');
+      (async () => {
+        try {
+          const res = await checkMoMoPaymentStatusAction(orderId);
+          if (!active) return;
 
-            // Bắn tín hiệu kích hoạt tag PRO ngay lập tức trên Header và Sidebar
-            window.dispatchEvent(new CustomEvent('updateUserStats', {
-               detail: { isPro: true } 
-            }));
+          if (res.success && res.data?.status === "SUCCESS") {
+            setNotification({
+              msg: "Thanh toán thành công! Tài khoản đã được cập nhật.",
+              type: "success",
+            });
+            window.history.replaceState(null, "", "/store");
+
+            const balances = res.data.updatedBalances as
+              | {
+                  isPro?: boolean;
+                  premiumCoins?: number;
+                  streakFreezes?: number;
+                }
+              | undefined;
+
+            if (res.fulfilledNow) {
+              if (res.data.type === "VIP") {
+                window.dispatchEvent(
+                  new CustomEvent("updateUserStats", {
+                    detail: { isPro: true },
+                  })
+                );
+                await update();
+              } else if (
+                res.data.type === "COIN" &&
+                typeof (res.data as { coinsAdded?: number }).coinsAdded === "number" &&
+                (res.data as { coinsAdded: number }).coinsAdded > 0
+              ) {
+                window.dispatchEvent(
+                  new CustomEvent("updateUserStats", {
+                    detail: {
+                      premiumCoinsDelta: (res.data as { coinsAdded: number })
+                        .coinsAdded,
+                    },
+                  })
+                );
+              }
+            } else if (balances && Object.keys(balances).length > 0) {
+              // IPN hoặc phiên khác đã cấp quyền lợi trước: đồng bộ số dư tuyệt đối từ server, không cộng delta lặp
+              window.dispatchEvent(
+                new CustomEvent("updateUserProfile", {
+                  detail: {
+                    ...(balances.isPro !== undefined
+                      ? { isPro: balances.isPro }
+                      : {}),
+                    ...(balances.premiumCoins !== undefined
+                      ? { premiumCoins: balances.premiumCoins }
+                      : {}),
+                    ...(balances.streakFreezes !== undefined
+                      ? { streakFreezes: balances.streakFreezes }
+                      : {}),
+                  },
+                })
+              );
+              if (res.data.type === "VIP" && balances.isPro !== undefined) {
+                await update();
+              }
+            } else {
+              await update();
+            }
+          } else if (res.success && res.data?.status === "PENDING") {
+            setNotification({
+              msg:
+                res.message ||
+                "Đơn hàng đang chờ xác nhận thanh toán từ MoMo.",
+              type: "error",
+            });
+          } else {
+            setNotification({
+              msg: res.message || "Không thể xác nhận thanh toán MoMo.",
+              type: "error",
+            });
+            window.history.replaceState(null, "", "/store");
           }
-        })
-        .finally(() => setLoadingId(null));
+        } catch {
+          if (active) {
+            setNotification({
+              msg: "Không thể kết nối máy chủ đối soát thanh toán.",
+              type: "error",
+            });
+          }
+        } finally {
+          if (active) setLoadingId(null);
+        }
+      })();
+
+      return () => {
+        active = false;
+      };
     }
-  }, [update]); 
+  }, [update]);
 
   const handlePurchase = async (type: 'VIP' | 'COIN', amount: number, name: string) => {
     try {
       setLoadingId(`${type}-${amount}`);
-      const res = await fetch("/api/momo/create", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ type, amount, name }),
-      });
-
-      const data = await res.json();
-      if (data.payUrl) {
-        window.location.href = data.payUrl;
+      const res = await createMoMoPaymentAction({ type, amount, name });
+      if (res.success && res.data?.payUrl) {
+        window.location.href = res.data.payUrl;
       } else {
-        setNotification({ msg: data.error || "Lỗi tạo thanh toán", type: 'error' });
+        setNotification({ msg: res.message || "Lỗi tạo thanh toán", type: 'error' });
       }
-    } catch (error) {
+    } catch {
       setNotification({ msg: "Không thể kết nối máy chủ thanh toán", type: 'error' });
     } finally {
       setLoadingId(null);
@@ -123,7 +196,7 @@ export default function StorePage() {
   };
 
   return (
-    <div className="max-w-6xl mx-auto p-4 md:p-6 lg:p-8 space-y-6 pb-24 bg-sky-50/30 dark:bg-transparent min-h-screen relative">
+    <div className="max-w-6xl mx-auto p-4 md:p-6 lg:p-8 space-y-6 pb-24 bg-sky-50/30 dark:bg-transparent min-h-full relative">
       
       {notification && (
         <div className={cn(
