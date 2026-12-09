@@ -1,6 +1,6 @@
 import { NextResponse } from "next/server";
 import { authenticateApiRequest } from "@/lib/api-auth";
-import { isAdaptiveEnabled } from "@/lib/adaptive";
+import { isAdaptiveEnabled, isOfflineEnabled } from "@/lib/adaptive";
 
 export function apiOk<T>(data: T, init?: ResponseInit) {
   return NextResponse.json({ success: true, data }, init);
@@ -26,6 +26,15 @@ export function guardAdaptiveRequest(req: Request): AdaptiveGuard {
   return { userId: auth.userId, response: null };
 }
 
+export function guardOfflineRequest(req: Request): AdaptiveGuard {
+  if (!isOfflineEnabled()) {
+    return { userId: null, response: apiError(404, "FEATURE_DISABLED", "Tính năng học offline chưa được bật.") };
+  }
+  const auth = authenticateApiRequest(req);
+  if (auth.errorResponse) return { userId: null, response: auth.errorResponse };
+  return { userId: auth.userId, response: null };
+}
+
 export function parsePositiveInt(value: string | null | undefined): number | null | undefined {
   if (value === null || value === undefined || value === "") return undefined;
   if (!/^\d+$/.test(value)) return null;
@@ -40,6 +49,7 @@ export const PRACTICE_ERROR_STATUS: Record<string, number> = {
   TOKEN_EXPIRED: 410,
   IN_PROGRESS: 409,
   CONFIG_ERROR: 500,
+  INVALID_TIME: 400,
 };
 
 export async function readJsonBody(req: Request): Promise<Record<string, unknown> | null> {

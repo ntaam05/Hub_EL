@@ -10,11 +10,20 @@ const NEW_RATIO = 0.7;
 const POOL_LIMIT = 400;
 const MAX_TOPICS = 5;
 const TOKEN_TTL_MS = 2 * 60 * 60 * 1000;
+export const OFFLINE_PACK_TTL_MS = 7 * 24 * 60 * 60 * 1000;
+export const CLOCK_SKEW_MS = 5 * 60 * 1000;
 const RECEIPT_PREFIX = "practice:";
 const RECEIPT_TYPE = "PRACTICE_SUBMIT";
 const PENDING = "PENDING";
 
-export type PracticeErrorCode = "NO_TOPICS" | "NO_QUESTIONS" | "INVALID_TOKEN" | "TOKEN_EXPIRED" | "IN_PROGRESS" | "CONFIG_ERROR";
+export type PracticeErrorCode =
+  | "NO_TOPICS"
+  | "NO_QUESTIONS"
+  | "INVALID_TOKEN"
+  | "TOKEN_EXPIRED"
+  | "IN_PROGRESS"
+  | "CONFIG_ERROR"
+  | "INVALID_TIME";
 
 export class PracticeError extends Error {
   constructor(public code: PracticeErrorCode, message: string) {
@@ -60,12 +69,34 @@ export interface PracticeResult {
   alreadySubmitted: boolean;
 }
 
+export interface OfflinePracticeQuestion extends PracticeQuestion {
+  correctIndex: number;
+  explanation: string | null;
+}
+
+export interface OfflinePracticePack {
+  packId: string;
+  packToken: string;
+  issuedAt: string;
+  expiresAt: string;
+  topics: { topicId: number; name: string }[];
+  questions: OfflinePracticeQuestion[];
+  composition: PracticeSet["composition"];
+}
+
+export interface OfflineSubmitOptions {
+  completedAt: Date;
+  now?: number;
+}
+
 interface TokenPayload {
   v: 1;
   u: string;
   q: number[];
   n: string;
   e: number;
+  m?: "offline";
+  i?: number;
 }
 
 function secret(): string {
@@ -151,7 +182,7 @@ export function composePractice<T extends { id: number }>(
   return { picked, composition };
 }
 
-export async function createPractice(userId: string, input: { topicIds?: unknown; size?: unknown } = {}): Promise<PracticeSet> {
+async function selectPracticeQuestions(userId: string, input: { topicIds?: unknown; size?: unknown }) {
   const size = normalizePracticeSize(input.size ?? PRACTICE_SIZE.DEFAULT);
   const requested = Array.isArray(input.topicIds)
     ? [...new Set(input.topicIds.map(Number).filter((n) => Number.isInteger(n) && n > 0))].slice(0, MAX_TOPICS)
@@ -166,7 +197,7 @@ export async function createPractice(userId: string, input: { topicIds?: unknown
   const topicIds = topics.map((t) => t.id);
   const pool = await prisma.questionBankItem.findMany({
     where: { topicId: { in: topicIds } },
-    select: { id: true, topicId: true, difficulty: true, questionText: true, optionsJson: true },
+    select: { id: true, topicId: true, difficulty: true, questionText: true, optionsJson: true, correctIndex: true, explanation: true },
     orderBy: { id: "desc" },
     take: POOL_LIMIT,
   });
@@ -190,23 +221,56 @@ export async function createPractice(userId: string, input: { topicIds?: unknown
     .sort((a, b) => (latest.get(a.id)!.at.getTime() - latest.get(b.id)!.at.getTime()));
   const { picked, composition } = composePractice(fresh, wrong, review, size);
   const ordered = shuffle(picked);
-
   const topicName = new Map(topics.map((t) => [t.id, t.name]));
-  const expiresAt = Date.now() + TOKEN_TTL_MS;
-  const practiceToken = encodePracticeToken({ v: 1, u: userId, q: ordered.map((q) => q.id), n: randomBytes(16).toString("base64url"), e: expiresAt });
+  const questions = ordered.map((q) => ({
+    questionId: q.id,
+    questionText: q.questionText,
+    options: q.options,
+    topicId: q.topicId,
+    topicName: q.topicId !== null ? topicName.get(q.topicId) ?? null : null,
+    difficulty: q.difficulty,
+    correctIndex: q.correctIndex,
+    explanation: q.explanation,
+  }));
+  return { topics: topics.map((t) => ({ topicId: t.id, name: t.name })), questions, composition };
+}
 
+export async function createPractice(userId: string, input: { topicIds?: unknown; size?: unknown } = {}): Promise<PracticeSet> {
+  const { topics, questions, composition } = await selectPracticeQuestions(userId, input);
+  const expiresAt = Date.now() + TOKEN_TTL_MS;
+  const practiceToken = encodePracticeToken({ v: 1, u: userId, q: questions.map((q) => q.questionId), n: randomBytes(16).toString("base64url"), e: expiresAt });
   return {
     practiceToken,
     expiresAt: new Date(expiresAt).toISOString(),
-    topics: topics.map((t) => ({ topicId: t.id, name: t.name })),
-    questions: ordered.map((q) => ({
-      questionId: q.id,
+    topics,
+    questions: questions.map((q) => ({
+      questionId: q.questionId,
       questionText: q.questionText,
       options: q.options,
       topicId: q.topicId,
-      topicName: q.topicId !== null ? topicName.get(q.topicId) ?? null : null,
+      topicName: q.topicName,
       difficulty: q.difficulty,
     })),
+    composition,
+  };
+}
+
+export async function createOfflinePracticePack(
+  userId: string,
+  input: { topicIds?: unknown; size?: unknown } = {},
+  now = Date.now()
+): Promise<OfflinePracticePack> {
+  const { topics, questions, composition } = await selectPracticeQuestions(userId, input);
+  const packId = randomBytes(16).toString("base64url");
+  const expiresAt = now + OFFLINE_PACK_TTL_MS;
+  const packToken = encodePracticeToken({ v: 1, u: userId, q: questions.map((q) => q.questionId), n: packId, e: expiresAt, m: "offline", i: now });
+  return {
+    packId,
+    packToken,
+    issuedAt: new Date(now).toISOString(),
+    expiresAt: new Date(expiresAt).toISOString(),
+    topics,
+    questions,
     composition,
   };
 }
@@ -218,8 +282,25 @@ async function readReceipt(clientOpId: string, userId: string): Promise<Practice
   return { ...(JSON.parse(receipt.resultJson) as PracticeResult), alreadySubmitted: true };
 }
 
-export async function submitPractice(userId: string, token: unknown, answers: unknown): Promise<PracticeResult> {
-  const payload = decodePracticeToken(token, userId);
+function decodeForSubmit(token: unknown, userId: string, offline?: OfflineSubmitOptions): { payload: TokenPayload; answeredAt: Date } {
+  if (!offline) {
+    const payload = decodePracticeToken(token, userId);
+    if (payload.m === "offline") throw new PracticeError("INVALID_TOKEN", "Gói luyện tập offline chỉ được nộp qua đồng bộ.");
+    return { payload, answeredAt: new Date() };
+  }
+  const completedAt = offline.completedAt.getTime();
+  const now = offline.now ?? Date.now();
+  if (!Number.isFinite(completedAt)) throw new PracticeError("INVALID_TIME", "Thời điểm làm bài không hợp lệ.");
+  const payload = decodePracticeToken(token, userId, completedAt - CLOCK_SKEW_MS);
+  if (payload.m !== "offline" || typeof payload.i !== "number") throw new PracticeError("INVALID_TOKEN", "Không phải gói luyện tập offline.");
+  if (completedAt > now + CLOCK_SKEW_MS || completedAt < payload.i - CLOCK_SKEW_MS) {
+    throw new PracticeError("INVALID_TIME", "Thời điểm làm bài không hợp lệ.");
+  }
+  return { payload, answeredAt: new Date(Math.min(completedAt, now)) };
+}
+
+export async function submitPractice(userId: string, token: unknown, answers: unknown, offline?: OfflineSubmitOptions): Promise<PracticeResult> {
+  const { payload, answeredAt } = decodeForSubmit(token, userId, offline);
   const clientOpId = `${RECEIPT_PREFIX}${payload.n}`;
 
   try {
@@ -252,7 +333,6 @@ export async function submitPractice(userId: string, token: unknown, answers: un
     }));
     const grading = gradeAnswers(questions, answers);
     const sessionId = `pr-${payload.n}`;
-    const answeredAt = new Date();
     const learning = grading.results
       .filter((r) => r.topicId !== null)
       .map((r) => ({ topicId: r.topicId as number, questionId: r.questionId, difficulty: r.difficulty, isCorrect: r.isCorrect, answeredAt }));
