@@ -20,6 +20,7 @@ import '../../features/store/presentation/cubit/store_state.dart';
 import '../../features/achievements/presentation/screens/achievements_screen.dart';
 import '../../features/vocabulary/presentation/screens/vocabulary_screen.dart';
 import '../../features/profile/presentation/screens/profile_screen.dart';
+import '../../features/adaptive/presentation/screens/learning_insights_screen.dart';
 import 'resource_pill.dart';
 import 'stats_dialog.dart';
 import 'streak_dialog.dart';
@@ -318,6 +319,20 @@ class _MobileHeaderBarState extends State<MobileHeaderBar> {
                   onTap: () {
                     Navigator.of(ctx).pop();
                     StatsDialog.show(context, user: widget.user);
+                  },
+                ),
+                _buildMenuItem(
+                  icon: LucideIcons.chartLine,
+                  color: AppColors.primary,
+                  title: 'Phân Tích Học Tập',
+                  isDark: isDark,
+                  onTap: () {
+                    Navigator.of(ctx).pop();
+                    Navigator.of(context).push(
+                      MaterialPageRoute(
+                        builder: (_) => const LearningInsightsScreen(),
+                      ),
+                    );
                   },
                 ),
                 _buildMenuItem(
