@@ -15,12 +15,12 @@ abstract class AdaptiveDependencies {
       return context.read<IAdaptiveRepository>();
     } catch (_) {
       return AdaptiveRepositoryImpl(
-        remoteDataSource: AdaptiveRemoteDataSource(dioClient: _dioClientOf(context)),
+        remoteDataSource: AdaptiveRemoteDataSource(dioClient: dioClientOf(context)),
       );
     }
   }
 
-  static DioClient _dioClientOf(BuildContext context) {
+  static DioClient dioClientOf(BuildContext context) {
     try {
       return context.read<DioClient>();
     } catch (_) {

@@ -21,6 +21,7 @@ import '../../features/achievements/presentation/screens/achievements_screen.dar
 import '../../features/vocabulary/presentation/screens/vocabulary_screen.dart';
 import '../../features/profile/presentation/screens/profile_screen.dart';
 import '../../features/adaptive/presentation/screens/learning_insights_screen.dart';
+import '../../features/offline/presentation/screens/offline_library_screen.dart';
 import 'resource_pill.dart';
 import 'stats_dialog.dart';
 import 'streak_dialog.dart';
@@ -331,6 +332,20 @@ class _MobileHeaderBarState extends State<MobileHeaderBar> {
                     Navigator.of(context).push(
                       MaterialPageRoute(
                         builder: (_) => const LearningInsightsScreen(),
+                      ),
+                    );
+                  },
+                ),
+                _buildMenuItem(
+                  icon: LucideIcons.cloudDownload,
+                  color: AppColors.info,
+                  title: 'Học Offline',
+                  isDark: isDark,
+                  onTap: () {
+                    Navigator.of(ctx).pop();
+                    Navigator.of(context).push(
+                      MaterialPageRoute(
+                        builder: (_) => const OfflineLibraryScreen(),
                       ),
                     );
                   },

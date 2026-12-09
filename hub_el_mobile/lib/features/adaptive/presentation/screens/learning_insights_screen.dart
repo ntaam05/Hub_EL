@@ -12,6 +12,8 @@ import '../../../../shared/widgets/loading_widget.dart';
 import '../../../learning/domain/entities/video_item_entity.dart';
 import '../../../learning/domain/usecases/check_video_link_usecase.dart';
 import '../../../learning/presentation/screens/watch_screen.dart';
+import '../../../offline/data/offline_dependencies.dart';
+import '../../../offline/presentation/screens/offline_library_screen.dart';
 import '../../data/adaptive_dependencies.dart';
 import '../../domain/entities/adaptive_entities.dart';
 import '../cubit/insights_cubit.dart';
@@ -336,49 +338,103 @@ class _StatusDistribution extends StatelessWidget {
   }
 }
 
-class _PracticeBanner extends StatelessWidget {
+class _PracticeBanner extends StatefulWidget {
   final VoidCallback onStart;
 
   const _PracticeBanner({required this.onStart});
+
+  @override
+  State<_PracticeBanner> createState() => _PracticeBannerState();
+}
+
+class _PracticeBannerState extends State<_PracticeBanner> {
+  bool _downloading = false;
+
+  Future<void> _downloadOffline() async {
+    setState(() => _downloading = true);
+    final messenger = ScaffoldMessenger.of(context);
+    final navigator = Navigator.of(context);
+    final repository = await OfflineDependencies.open(context);
+    final result = repository == null ? null : await repository.downloadPracticePack();
+    if (!mounted) return;
+    setState(() => _downloading = false);
+    messenger.hideCurrentSnackBar();
+    switch (result) {
+      case ApiSuccess(:final data):
+        messenger.showSnackBar(SnackBar(
+          content: Text('Đã tải gói ${data.pack.questions.length} câu để làm offline.'),
+          backgroundColor: AppColors.success,
+          action: SnackBarAction(
+            label: 'Mở kho',
+            textColor: Colors.white,
+            onPressed: () => navigator.push(
+              MaterialPageRoute(builder: (_) => OfflineLibraryScreen(repository: repository)),
+            ),
+          ),
+        ));
+      case ApiFailure(:final message):
+        messenger.showSnackBar(SnackBar(content: Text(message), backgroundColor: AppColors.error));
+      case null:
+        messenger.showSnackBar(const SnackBar(
+          content: Text('Không xác định được tài khoản để lưu gói offline.'),
+          backgroundColor: AppColors.error,
+        ));
+    }
+  }
 
   @override
   Widget build(BuildContext context) {
     final isDark = Theme.of(context).brightness == Brightness.dark;
     return CustomCard(
       borderColor: AppColors.primary.withValues(alpha: 0.4),
-      child: Row(
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          Container(
-            padding: const EdgeInsets.all(10),
-            decoration: BoxDecoration(
-              color: AppColors.primary.withValues(alpha: 0.12),
-              borderRadius: AppRadius.borderLg,
-            ),
-            child: const Icon(LucideIcons.dumbbell, color: AppColors.primary, size: 22),
-          ),
-          AppSpacing.gapH12,
-          Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text(
-                  'Luyện chủ đề yếu',
-                  style: TextStyle(
-                    fontSize: 15,
-                    fontWeight: FontWeight.w800,
-                    color: isDark ? AppColors.darkTextPrimary : AppColors.lightTextPrimary,
-                  ),
+          Row(
+            children: [
+              Container(
+                padding: const EdgeInsets.all(10),
+                decoration: BoxDecoration(
+                  color: AppColors.primary.withValues(alpha: 0.12),
+                  borderRadius: AppRadius.borderLg,
                 ),
-                AppSpacing.gapV2,
-                Text(
-                  'Bộ câu hỏi chọn riêng theo các chủ đề bạn còn yếu.',
-                  style: TextStyle(fontSize: 12, color: isDark ? AppColors.darkTextMuted : AppColors.lightTextMuted),
+                child: const Icon(LucideIcons.dumbbell, color: AppColors.primary, size: 22),
+              ),
+              AppSpacing.gapH12,
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      'Luyện chủ đề yếu',
+                      style: TextStyle(
+                        fontSize: 15,
+                        fontWeight: FontWeight.w800,
+                        color: isDark ? AppColors.darkTextPrimary : AppColors.lightTextPrimary,
+                      ),
+                    ),
+                    AppSpacing.gapV2,
+                    Text(
+                      'Bộ câu hỏi chọn riêng theo các chủ đề bạn còn yếu.',
+                      style: TextStyle(fontSize: 12, color: isDark ? AppColors.darkTextMuted : AppColors.lightTextMuted),
+                    ),
+                  ],
                 ),
-              ],
-            ),
+              ),
+              AppSpacing.gapH8,
+              CustomButton(text: 'Bắt đầu', size: ButtonSize.small, onPressed: widget.onStart),
+            ],
           ),
-          AppSpacing.gapH8,
-          CustomButton(text: 'Bắt đầu', size: ButtonSize.small, onPressed: onStart),
+          AppSpacing.gapV12,
+          CustomButton(
+            text: 'Tải gói offline',
+            icon: const Icon(LucideIcons.cloudDownload, size: 16),
+            variant: ButtonVariant.outline,
+            size: ButtonSize.small,
+            isFullWidth: true,
+            isLoading: _downloading,
+            onPressed: _downloading ? null : _downloadOffline,
+          ),
         ],
       ),
     );

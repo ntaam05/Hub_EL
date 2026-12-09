@@ -13,9 +13,9 @@ import '../../data/adaptive_dependencies.dart';
 import '../../domain/entities/adaptive_entities.dart';
 import '../cubit/practice_cubit.dart';
 import '../widgets/adaptive_section.dart';
+import '../widgets/answer_option_tile.dart';
 import '../widgets/mastery_style.dart';
 
-const List<String> _letters = ['A', 'B', 'C', 'D', 'E', 'F', 'G', 'H'];
 
 class WeakTopicPracticeScreen extends StatelessWidget {
   final List<int>? topicIds;
@@ -203,89 +203,14 @@ class _QuestionCard extends StatelessWidget {
           for (var i = 0; i < question.options.length; i++)
             Padding(
               padding: const EdgeInsets.only(bottom: 8),
-              child: _OptionTile(
-                letter: i < _letters.length ? _letters[i] : '${i + 1}',
+              child: AnswerOptionTile(
+                letter: answerLetter(i),
                 text: question.options[i],
                 isSelected: selected == i,
                 onTap: locked ? null : () => context.read<PracticeCubit>().selectAnswer(question.questionId, i),
               ),
             ),
         ],
-      ),
-    );
-  }
-}
-
-class _OptionTile extends StatelessWidget {
-  final String letter;
-  final String text;
-  final bool isSelected;
-  final VoidCallback? onTap;
-  final Color? highlight;
-
-  const _OptionTile({required this.letter, required this.text, required this.isSelected, this.onTap, this.highlight});
-
-  @override
-  Widget build(BuildContext context) {
-    final isDark = Theme.of(context).brightness == Brightness.dark;
-    final accent = highlight ?? AppColors.primary;
-    final active = isSelected || highlight != null;
-    final border = active ? accent : (isDark ? AppColors.darkBorder : AppColors.lightBorder);
-    final background = active
-        ? accent.withValues(alpha: isDark ? 0.16 : 0.08)
-        : (isDark ? AppColors.darkInputFill : AppColors.lightInputFill);
-
-    return Semantics(
-      button: onTap != null,
-      selected: isSelected,
-      child: InkWell(
-        borderRadius: AppRadius.borderLg,
-        onTap: onTap,
-        child: Container(
-          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
-          decoration: BoxDecoration(
-            color: background,
-            borderRadius: AppRadius.borderLg,
-            border: Border.all(color: border, width: active ? 1.5 : 1),
-          ),
-          child: Row(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Container(
-                width: 24,
-                height: 24,
-                alignment: Alignment.center,
-                decoration: BoxDecoration(
-                  color: active ? accent : Colors.transparent,
-                  shape: BoxShape.circle,
-                  border: Border.all(color: active ? accent : (isDark ? AppColors.darkTextMuted : AppColors.lightTextMuted)),
-                ),
-                child: Text(
-                  letter,
-                  style: TextStyle(
-                    fontSize: 12,
-                    fontWeight: FontWeight.w800,
-                    color: active ? Colors.white : (isDark ? AppColors.darkTextSecondary : AppColors.lightTextSecondary),
-                  ),
-                ),
-              ),
-              AppSpacing.gapH12,
-              Expanded(
-                child: Padding(
-                  padding: const EdgeInsets.only(top: 2),
-                  child: Text(
-                    text,
-                    style: TextStyle(
-                      fontSize: 14,
-                      height: 1.35,
-                      color: isDark ? AppColors.darkTextPrimary : AppColors.lightTextPrimary,
-                    ),
-                  ),
-                ),
-              ),
-            ],
-          ),
-        ),
       ),
     );
   }
@@ -498,8 +423,8 @@ class _ReviewCard extends StatelessWidget {
           for (var i = 0; i < item.options.length; i++)
             Padding(
               padding: const EdgeInsets.only(bottom: 8),
-              child: _OptionTile(
-                letter: i < _letters.length ? _letters[i] : '${i + 1}',
+              child: AnswerOptionTile(
+                letter: answerLetter(i),
                 text: item.options[i],
                 isSelected: item.selectedIndex == i,
                 highlight: i == item.correctIndex

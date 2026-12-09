@@ -11,6 +11,7 @@ import '../bloc/auth_bloc.dart';
 import '../bloc/auth_event.dart';
 import '../bloc/auth_state.dart';
 import '../widgets/social_login_button.dart';
+import '../../../offline/presentation/widgets/offline_entry_button.dart';
 import 'forgot_password_screen.dart';
 import 'register_screen.dart';
 
@@ -424,6 +425,7 @@ class _LoginScreenState extends State<LoginScreen> {
                           ),
                         ],
                       ),
+                      const OfflineEntryButton(),
                       ],
                     ),
                   ),
