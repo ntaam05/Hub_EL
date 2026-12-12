@@ -33,7 +33,7 @@ Hub_EL/
 
 ---
 
-## 🧱 Yêu Cầu Hệ Thống (Cho Máy Thành Viên Mới)
+## 🧱 Yêu Cầu Hệ Thống
 
 - **Node.js**: `>= 20.9.0` (tương thích Next.js 16 & React 19)
 - **Microsoft SQL Server**: cổng `1433` (Windows cài SQL Server + bật TCP/IP; Linux/macOS có thể chạy qua Docker `mssql/server`)
@@ -143,16 +143,6 @@ Xem chi tiết tại [hub_el_mobile/README.md](hub_el_mobile/README.md).
 
 ---
 
-## 🔐 Phân Biệt Cấu Hình Dùng Chung vs Cấu Hình Local (Không Commit Secrets)
-
-| Loại | Thành phần | Quản lý trên Git |
-| --- | --- | --- |
-| **Cấu hình dùng chung** | `.env.example`, `package.json`, `package-lock.json`, `prisma/schema.prisma`, `prisma/migrations/*`, `scripts/pronunciada-sidecar/requirements.txt`, `pubspec.yaml`, `pubspec.lock`, `android/app/build.gradle.kts`, `AndroidManifest.xml`, `app_environment.dart` | **Có commit** |
-| **Cấu hình local từng máy** | `hub-el/.env`, `hub-el/.env.local`, `.venv/`, thư mục cache model ONNX (`PRONUNCIADA_CACHE`), `.hubel-storage/`, SQL Server DB cục bộ, `~/.android/debug.keystore`, `android/key.properties`, `PRONUNCIADA_INTERNAL_TOKEN` & `AUTH_SECRET` riêng của từng máy | **Tuyệt đối KHÔNG commit** |
-
-> Không bao giờ đưa API keys, mật khẩu database, OAuth client secret, `AUTH_SECRET`, `PRONUNCIADA_INTERNAL_TOKEN` thật hay file `.jks`/keystore vào tài liệu hoặc Git.
-
----
 
 ## 🧪 Kiểm Thử Cơ Bản
 
