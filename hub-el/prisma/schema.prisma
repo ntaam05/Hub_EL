@@ -87,6 +87,11 @@ model User {
   chatGroups       GroupMember[]                           // Trỏ đến Bảng Các nhóm chat đang tham gia
   wikiAttempts     WikiQuizAttempt[]                       // Trỏ đến Bảng Lịch sử làm bài thẻ Wiki
   dailyStats       DailyStat[]       @relation("UserDailyStats") // Trỏ đến Bảng Thống kê hàng ngày (Dùng cho Xếp hạng)
+  learningEvents   LearningEvent[]
+  topicMasteries   UserTopicMastery[]
+  masterySnapshots MasterySnapshot[]
+  syncReceipts     SyncReceipt[]
+  adaptiveInsight  AdaptiveInsightCache?
 
   @@map("users") // Đặt tên bảng thực tế dưới CSDL là 'users'
 }
@@ -160,6 +165,7 @@ model Category {
   name        String   @unique                       // Tên danh mục (VD: Công nghệ)
   description String?  @db.NVarChar(500)             // Mô tả danh mục
   videos      Video[]                                // Trỏ đến Bảng Video thuộc danh mục này
+  knowledgeTopics KnowledgeTopic[]
   
   @@map("categories")
 }
@@ -636,4 +642,127 @@ model InterestTag {
   id        Int      @id @default(autoincrement())
   name      String   @unique
   createdAt DateTime @default(now())
+}
+
+model KnowledgeTopic {
+  id         Int       @id @default(autoincrement())
+  slug       String    @unique @db.NVarChar(150)
+  name       String    @db.NVarChar(150)
+  categoryId Int?
+  createdAt  DateTime  @default(now())
+
+  category  Category?          @relation(fields: [categoryId], references: [id], onDelete: SetNull, onUpdate: NoAction)
+  questions QuestionBankItem[]
+  events    LearningEvent[]
+  masteries UserTopicMastery[]
+  snapshots MasterySnapshot[]
+
+  @@index([categoryId])
+  @@map("knowledge_topics")
+}
+
+model QuestionBankItem {
+  id           Int      @id @default(autoincrement())
+  sourceType   String   @db.NVarChar(20)
+  sourceRefId  String   @db.NVarChar(100)
+  topicId      Int?
+  difficulty   Int      @default(2)
+  questionText String   @db.NVarChar(Max)
+  optionsJson  String   @db.NVarChar(Max)
+  correctIndex Int
+  explanation  String?  @db.NVarChar(Max)
+  createdAt    DateTime @default(now())
+
+  topic  KnowledgeTopic? @relation(fields: [topicId], references: [id], onDelete: NoAction, onUpdate: NoAction)
+  events LearningEvent[]
+
+  @@index([sourceType, sourceRefId])
+  @@index([topicId])
+  @@map("question_bank_items")
+}
+
+model LearningEvent {
+  id         Int      @id @default(autoincrement())
+  userId     String
+  topicId    Int
+  questionId Int?
+  sessionId  String   @db.NVarChar(64)
+  source     String   @db.NVarChar(20)
+  difficulty Int      @default(2)
+  isCorrect  Boolean
+  answeredAt DateTime
+  createdAt  DateTime @default(now())
+
+  user     User              @relation(fields: [userId], references: [id], onDelete: Cascade, onUpdate: NoAction)
+  topic    KnowledgeTopic    @relation(fields: [topicId], references: [id], onDelete: NoAction, onUpdate: NoAction)
+  question QuestionBankItem? @relation(fields: [questionId], references: [id], onDelete: NoAction, onUpdate: NoAction)
+
+  @@index([userId, topicId, answeredAt])
+  @@index([sessionId])
+  @@map("learning_events")
+}
+
+model UserTopicMastery {
+  id               Int       @id @default(autoincrement())
+  userId           String
+  topicId          Int
+  masteryScore     Float     @default(50)
+  status           String    @default("NEW") @db.NVarChar(20)
+  attemptsCount    Int       @default(0)
+  correctCount     Int       @default(0)
+  sessionsCount    Int       @default(0)
+  consecutiveWrong Int       @default(0)
+  lastSessionId    String?   @db.NVarChar(64)
+  lastPracticedAt  DateTime?
+  updatedAt        DateTime  @default(now()) @updatedAt
+
+  user  User           @relation(fields: [userId], references: [id], onDelete: Cascade, onUpdate: NoAction)
+  topic KnowledgeTopic @relation(fields: [topicId], references: [id], onDelete: NoAction, onUpdate: NoAction)
+
+  @@unique([userId, topicId])
+  @@index([userId, status])
+  @@map("user_topic_mastery")
+}
+
+model MasterySnapshot {
+  id          Int      @id @default(autoincrement())
+  userId      String
+  topicId     Int
+  sessionId   String   @db.NVarChar(64)
+  scoreBefore Float
+  scoreAfter  Float
+  status      String   @db.NVarChar(20)
+  createdAt   DateTime @default(now())
+
+  user  User           @relation(fields: [userId], references: [id], onDelete: Cascade, onUpdate: NoAction)
+  topic KnowledgeTopic @relation(fields: [topicId], references: [id], onDelete: NoAction, onUpdate: NoAction)
+
+  @@index([userId, topicId, createdAt])
+  @@map("mastery_snapshots")
+}
+
+model SyncReceipt {
+  id          Int      @id @default(autoincrement())
+  clientOpId  String   @unique @db.NVarChar(64)
+  userId      String
+  opType      String   @db.NVarChar(30)
+  resultJson  String?  @db.NVarChar(Max)
+  processedAt DateTime @default(now())
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade, onUpdate: NoAction)
+
+  @@index([userId])
+  @@map("sync_receipts")
+}
+
+model AdaptiveInsightCache {
+  id        Int      @id @default(autoincrement())
+  userId    String   @unique
+  content   String   @db.NVarChar(Max)
+  basisHash String   @db.NVarChar(64)
+  createdAt DateTime @default(now()) @updatedAt
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade, onUpdate: NoAction)
+
+  @@map("adaptive_insight_cache")
 }

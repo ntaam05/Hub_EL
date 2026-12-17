@@ -1,7 +1,9 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
-import '../../../../core/theme/app_colors.dart';
+import 'package:lucide_icons_flutter/lucide_icons.dart';
 import '../../../../core/network/api_result.dart';
+import '../../../../core/network/connectivity_service.dart';
+import '../../../../core/theme/app_colors.dart';
 import '../../../../shared/widgets/custom_bottom_nav.dart';
 import '../../../../shared/widgets/mobile_header_bar.dart';
 import '../../../authentication/domain/entities/user_entity.dart';
@@ -38,10 +40,22 @@ class _MainShellScreenState extends State<MainShellScreen> with WidgetsBindingOb
     WidgetsBinding.instance.addObserver(this);
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (mounted) {
-        context.read<StoreCubit>().loadCatalog(showLoading: false);
-        _initRealtimeSync();
+        _syncConnectivityAndServices();
       }
     });
+  }
+
+  Future<void> _syncConnectivityAndServices() async {
+    final isOnline = await ConnectivityService.instance.checkNow();
+    if (!mounted) return;
+    if (isOnline) {
+      context.read<StoreCubit>().loadCatalog(showLoading: false);
+      _initRealtimeSync();
+    } else {
+      setState(() {
+        _currentTab = 1; // Tự động chuyển sang Góc luyện tập khi mất mạng
+      });
+    }
   }
 
   Future<void> _initRealtimeSync() async {
@@ -90,10 +104,111 @@ class _MainShellScreenState extends State<MainShellScreen> with WidgetsBindingOb
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
     if (state == AppLifecycleState.resumed && mounted) {
+      _checkAndRestoreOnline();
+    }
+  }
+
+  Future<void> _checkAndRestoreOnline() async {
+    final isOnline = await ConnectivityService.instance.checkNow();
+    if (!mounted) return;
+    if (isOnline) {
       try {
+        context.read<ChatSocketService>().connect(widget.user.id);
         context.read<AuthBloc>().add(const AuthUserRefreshed());
+        context.read<StoreCubit>().loadCatalog(showLoading: false);
       } catch (_) {}
     }
+  }
+
+  void _showOfflineBlockedSnackBar() {
+    ScaffoldMessenger.of(context).showSnackBar(
+      const SnackBar(
+        content: Text('Bạn đang ngoại tuyến. Tính năng này cần kết nối Internet.'),
+        backgroundColor: AppColors.warning,
+        behavior: SnackBarBehavior.floating,
+      ),
+    );
+  }
+
+  Widget _buildOfflineLockedFeature(bool isDark, String featureName) {
+    return Center(
+      child: Padding(
+        padding: const EdgeInsets.all(28),
+        child: Container(
+          padding: const EdgeInsets.all(24),
+          decoration: BoxDecoration(
+            color: isDark ? AppColors.darkCard : Colors.white,
+            borderRadius: BorderRadius.circular(24),
+            border: Border.all(
+              color: isDark ? AppColors.darkBorder : AppColors.lightBorder,
+            ),
+          ),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Container(
+                padding: const EdgeInsets.all(16),
+                decoration: BoxDecoration(
+                  color: AppColors.warning.withValues(alpha: 0.14),
+                  shape: BoxShape.circle,
+                ),
+                child: const Icon(
+                  LucideIcons.wifiOff,
+                  size: 36,
+                  color: AppColors.warning,
+                ),
+              ),
+              const SizedBox(height: 16),
+              Text(
+                '$featureName tạm khóa khi ngoại tuyến',
+                textAlign: TextAlign.center,
+                style: TextStyle(
+                  fontSize: 17,
+                  fontWeight: FontWeight.w800,
+                  color: isDark ? AppColors.darkTextPrimary : AppColors.lightTextPrimary,
+                ),
+              ),
+              const SizedBox(height: 8),
+              Text(
+                'Không có kết nối Internet nên các tính năng cần mạng không thể hoạt động. Bạn vẫn có thể dùng Góc Luyện Tập để ôn lại các câu hỏi đã làm.',
+                textAlign: TextAlign.center,
+                style: TextStyle(
+                  fontSize: 13,
+                  height: 1.45,
+                  color: isDark ? AppColors.darkTextSecondary : AppColors.lightTextSecondary,
+                ),
+              ),
+              const SizedBox(height: 20),
+              SizedBox(
+                width: double.infinity,
+                child: ElevatedButton.icon(
+                  onPressed: () => setState(() => _currentTab = 1),
+                  icon: const Icon(LucideIcons.target, size: 18),
+                  label: const Text(
+                    'Vào Góc Luyện Tập (Offline)',
+                    style: TextStyle(fontWeight: FontWeight.w700),
+                  ),
+                  style: ElevatedButton.styleFrom(
+                    backgroundColor: AppColors.primary,
+                    foregroundColor: Colors.white,
+                    padding: const EdgeInsets.symmetric(vertical: 13),
+                    shape: RoundedRectangleBorder(
+                      borderRadius: BorderRadius.circular(14),
+                    ),
+                  ),
+                ),
+              ),
+              const SizedBox(height: 10),
+              TextButton.icon(
+                onPressed: _checkAndRestoreOnline,
+                icon: const Icon(LucideIcons.refreshCw, size: 15),
+                label: const Text('Kiểm tra lại kết nối mạng'),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
   }
 
   @override
@@ -111,6 +226,10 @@ class _MainShellScreenState extends State<MainShellScreen> with WidgetsBindingOb
       appBar: MobileHeaderBar(
         user: widget.user,
         onSearchSubmitted: (query) {
+          if (ConnectivityService.instance.isOffline.value) {
+            _showOfflineBlockedSnackBar();
+            return;
+          }
           Navigator.of(context).push(
             MaterialPageRoute(
               builder: (_) => ExploreScreen(initialQuery: query),
@@ -118,6 +237,10 @@ class _MainShellScreenState extends State<MainShellScreen> with WidgetsBindingOb
           );
         },
         onPlayLinkSubmitted: (link) async {
+          if (ConnectivityService.instance.isOffline.value) {
+            _showOfflineBlockedSnackBar();
+            return;
+          }
           final checkUseCase = context.read<CheckVideoLinkUseCase>();
           ScaffoldMessenger.of(context).showSnackBar(
             const SnackBar(
@@ -145,24 +268,77 @@ class _MainShellScreenState extends State<MainShellScreen> with WidgetsBindingOb
           }
         },
       ),
-      body: IndexedStack(
-        index: _currentTab,
-        children: [
-          // Tab 0: Tổng quan (Dashboard)
-          DashboardScreen(user: widget.user),
+      body: ValueListenableBuilder<bool>(
+        valueListenable: ConnectivityService.instance.isOffline,
+        builder: (context, isOffline, _) {
+          return Column(
+            children: [
+              if (isOffline)
+                Container(
+                  width: double.infinity,
+                  padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
+                  color: AppColors.warning.withValues(alpha: 0.16),
+                  child: Row(
+                    children: [
+                      const Icon(LucideIcons.wifiOff, size: 15, color: AppColors.warning),
+                      const SizedBox(width: 8),
+                      const Expanded(
+                        child: Text(
+                          'Chế độ Ngoại tuyến • Chỉ dùng được Góc Luyện Tập',
+                          style: TextStyle(
+                            fontSize: 12,
+                            fontWeight: FontWeight.w700,
+                            color: AppColors.warning,
+                          ),
+                        ),
+                      ),
+                      GestureDetector(
+                        onTap: _checkAndRestoreOnline,
+                        child: const Text(
+                          'Thử lại',
+                          style: TextStyle(
+                            fontSize: 12,
+                            fontWeight: FontWeight.w800,
+                            color: AppColors.primary,
+                            decoration: TextDecoration.underline,
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              Expanded(
+                child: IndexedStack(
+                  index: _currentTab,
+                  children: [
+                    // Tab 0: Tổng quan (Dashboard)
+                    isOffline
+                        ? _buildOfflineLockedFeature(isDark, 'Tổng quan')
+                        : DashboardScreen(user: widget.user),
 
-          // Tab 1: Góc luyện tập (Quizzes)
-          const PracticeScreen(),
+                    // Tab 1: Góc luyện tập (Luôn dùng được khi Offline)
+                    const PracticeScreen(),
 
-          // Tab 2: Khóa học (Courses - FAB)
-          const CoursesScreen(),
+                    // Tab 2: Khóa học (Courses - FAB)
+                    isOffline
+                        ? _buildOfflineLockedFeature(isDark, 'Khóa học')
+                        : const CoursesScreen(),
 
-          // Tab 3: Cộng đồng (Social / Friends)
-          const FriendsScreen(),
+                    // Tab 3: Cộng đồng (Social / Friends)
+                    isOffline
+                        ? _buildOfflineLockedFeature(isDark, 'Cộng đồng')
+                        : const FriendsScreen(),
 
-          // Tab 4: Xếp hạng (Leaderboard)
-          const LeaderboardScreen(),
-        ],
+                    // Tab 4: Xếp hạng (Leaderboard)
+                    isOffline
+                        ? _buildOfflineLockedFeature(isDark, 'Bảng xếp hạng')
+                        : const LeaderboardScreen(),
+                  ],
+                ),
+              ),
+            ],
+          );
+        },
       ),
       bottomNavigationBar: CustomBottomNav(
         currentIndex: _currentTab,

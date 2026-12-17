@@ -41,6 +41,7 @@ import {
 } from "@/actions/video/video";
 import { generateQuizFromVideoAction } from "@/actions/quiz/ai";
 import { saveQuizAttemptAction } from "@/actions/quiz/attempt";
+import { buildQuizAnswers } from "@/lib/adaptive/quiz-answers";
 import {
   getPlaylistProgressAction,
   getVideoProgressAction,
@@ -489,7 +490,8 @@ export default function PlaylistPage() {
             score: score,
             correctCount: score,
             totalQuizzes: quizzes.length,
-            questionsData: quizzes
+            questionsData: quizzes,
+            answers: buildQuizAnswers(quizzes, userAnswers)
         });
 
         if (res.success) {

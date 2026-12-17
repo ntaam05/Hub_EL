@@ -80,12 +80,17 @@ class AuthInterceptor extends Interceptor {
 
     // 2. Xử lý 401 Unauthorized
     if (statusCode == 401) {
+      final isSessionKicked =
+          responseData is Map &&
+          (responseData['code']?.toString() == 'SESSION_KICKED' ||
+              (responseData['error'] is Map &&
+                  responseData['error']['code']?.toString() == 'SESSION_KICKED'));
       final isAuthEndpoint = path.contains(ApiEndpoints.login) ||
           path.contains(ApiEndpoints.register) ||
           path.contains(ApiEndpoints.refreshToken);
       final isRetry = err.requestOptions.extra['isRetry'] == true;
 
-      if (!isAuthEndpoint && !isRetry) {
+      if (!isSessionKicked && !isAuthEndpoint && !isRetry) {
         final refreshToken = await tokenStorage.getRefreshToken();
         if (refreshToken != null && refreshToken.isNotEmpty) {
           final refreshSuccess = await _tryRefreshToken(refreshToken);

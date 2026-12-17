@@ -1,9 +1,15 @@
+import { buildTopicPromptRules, TOPIC_JSON_FIELD, type TopicPromptOptions } from "@/lib/adaptive/question-parser";
+
 export async function generateQuizService(
   context: string,
   count: number,
   difficulty: string,
-  previousQuestions: string[] = []
+  previousQuestions: string[] = [],
+  topicOptions?: TopicPromptOptions
 ) {
+  const topicRules = topicOptions ? buildTopicPromptRules(topicOptions) : "";
+  const topicField = topicOptions ? TOPIC_JSON_FIELD : "";
+
   const apiKeys = (process.env.GEMINI_API_KEYS || "")
     .split(",")
     .map(key => key.trim())
@@ -58,7 +64,7 @@ ${avoidDuplicateBlock}
 ========================================
 📤 OUTPUT FORMAT (JSON ONLY):
 - Chỉ trả về duy nhất một mảng JSON.
-- Toàn bộ câu hỏi, đáp án, giải thích viết bằng TIẾNG VIỆT (trừ các thuật ngữ/câu ngoại ngữ hoặc code).
+- Toàn bộ câu hỏi, đáp án, giải thích viết bằng TIẾNG VIỆT (trừ các thuật ngữ/câu ngoại ngữ hoặc code).${topicRules}
 
 [
   {
@@ -68,7 +74,7 @@ ${avoidDuplicateBlock}
     "optionC": "Đáp án C",
     "optionD": "Đáp án D",
     "correctAnswer": "A",
-    "explanation": "Giải thích chi tiết tại sao đúng."
+    "explanation": "Giải thích chi tiết tại sao đúng."${topicField}
   }
 ]`;
 

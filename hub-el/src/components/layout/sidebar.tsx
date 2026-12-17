@@ -17,6 +17,7 @@ import { useRouter } from "next/navigation"
 import { getFreshUserStatsAction } from '@/actions/user/learning';
 // 🚨 IMPORT NÚT GÓP Ý VÀO ĐÂY
 import { FeedbackButton } from "@/components/layout/FeedbackButton";
+import { ADAPTIVE_NAV_ITEM, useAdaptiveEnabled } from "@/components/adaptive/adaptive-nav";
 
 const mainMenuItems = [
   { icon: Home, label: "Bảng điều khiển", href: "/dashboard" },
@@ -30,6 +31,7 @@ const mainMenuItems = [
 export function Sidebar() {
   const { data: session } = useSession();
   const router = useRouter();
+  const adaptiveEnabled = useAdaptiveEnabled();
   const [cachedUser, setCachedUser] = useState<any>(session?.user || null);
 
   useEffect(() => {
@@ -152,7 +154,7 @@ export function Sidebar() {
         </div>
         
         <nav className="flex-1 px-4 py-4 space-y-2 overflow-y-auto scrollbar-hide">
-          {mainMenuItems.map(({ icon: Icon, label, href }) => {
+          {(adaptiveEnabled ? [...mainMenuItems, ADAPTIVE_NAV_ITEM] : mainMenuItems).map(({ icon: Icon, label, href }) => {
             const isActive = pathname === href || pathname.startsWith(href + '/');
             return (
               <Link

@@ -3,6 +3,7 @@
 import { prisma } from "@/lib/prisma";
 import { GoogleGenerativeAI } from "@google/generative-ai";
 import { addExpAndRewards } from "@/lib/leveling";
+import { recordVideoQuizSafely } from "@/services/adaptive/video-quiz.service";
 
 export async function getUserQuizHistoryAction(userId: string) {
   try {
@@ -33,6 +34,7 @@ export async function saveQuizAttemptAction(data: {
   correctCount: number;
   totalQuizzes: number;
   questionsData?: any;
+  answers?: unknown;
 }) {
   try {
     let videoRecord = await prisma.video.findFirst({
@@ -193,6 +195,8 @@ export async function saveQuizAttemptAction(data: {
     let earnedCoins = newlyCorrected * 7;
 
     const rewardRes = await addExpAndRewards(data.userId, earnedXP, earnedCoins);
+
+    await recordVideoQuizSafely({ userId: data.userId, videoId: data.videoId, answers: data.answers, clientCorrectCount: data.correctCount, clientTotal: data.totalQuizzes });
 
     return { 
       success: true, 
