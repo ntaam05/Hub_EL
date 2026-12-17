@@ -73,7 +73,11 @@ export default function ModerationPage() {
     if (type === "BAN") {
       const res = await resolveReportGroupAction(videoId, "BAN", adminName);
       if (res.success) {
-        showNotification("Đã cấm video thành công!", "success");
+        const rewardMsg =
+          res.rewardedCount && res.rewardedCount > 0
+            ? `Đã cấm video và thưởng +${res.rewardCoins || 5} xu cho ${res.rewardedCount} người báo cáo!`
+            : "Đã cấm video thành công!";
+        showNotification(rewardMsg, "success");
         setReports(prev => prev.filter(r => r.videoId !== videoId));
         loadData(); 
       } else {
@@ -212,7 +216,7 @@ export default function ModerationPage() {
                               type: "BAN", 
                               videoId: report.videoId, 
                               title: "Xác nhận cấm video", 
-                              message: `Bạn có chắc chắn muốn CẤM vĩnh viễn video "${report.title}"? Nó sẽ bị ẩn khỏi kết quả tìm kiếm và danh sách yêu thích của mọi học viên.`
+                              message: `Bạn có chắc chắn muốn CẤM vĩnh viễn video "${report.title}"? Nó sẽ bị ẩn khỏi kết quả tìm kiếm, danh sách yêu thích của mọi học viên và mỗi người báo cáo sẽ nhận được +5 xu thưởng.`
                             })} 
                             disabled={isProcessing === report.videoId} 
                             className="flex-1 py-2.5 bg-red-600 hover:bg-red-700 text-white rounded-lg text-xs font-bold flex items-center justify-center gap-2 transition-colors disabled:opacity-50"

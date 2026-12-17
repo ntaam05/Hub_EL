@@ -78,6 +78,7 @@ export async function POST(req: Request) {
     // Sanitize user: omit password
     const { password: _, ...safeUser } = user;
 
+    (global as any).__lastWebLoginAt?.delete(user.id);
     if ((global as any).__socketIo) {
       (global as any).__socketIo.to(user.id).emit("session_kicked", {
         source: "mobile",

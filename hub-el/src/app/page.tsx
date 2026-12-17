@@ -2,6 +2,8 @@
 
 import { useEffect } from "react";
 import Link from "next/link";
+import { useRouter } from "next/navigation";
+import { useSession } from "next-auth/react";
 import { 
   Zap, BrainCircuit, ShieldCheck, Star, 
   ChevronDown, Sparkles, ArrowRight, Trophy, 
@@ -9,6 +11,16 @@ import {
 } from "lucide-react";
 
 export default function HomePage() {
+  const router = useRouter();
+  const { status } = useSession();
+
+  // Nếu đã đăng nhập sẵn (session lưu từ lần trước), vào thẳng trang chủ Dashboard
+  useEffect(() => {
+    if (status === "authenticated") {
+      router.replace("/dashboard");
+    }
+  }, [status, router]);
+
   // Hiệu ứng cuộn chuột hiển thị tính năng (Scroll Reveal)
   useEffect(() => {
     const observer = new IntersectionObserver((entries) => {

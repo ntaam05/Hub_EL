@@ -3,7 +3,7 @@
 import { useEffect, useId, useRef, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { signIn } from "next-auth/react";
+import { signIn, useSession } from "next-auth/react";
 import { ArrowLeft } from "lucide-react";
 import "./lucian-login.css";
 
@@ -11,12 +11,13 @@ type SocialProvider = "google" | "github";
 
 export default function SignInPage() {
   const router = useRouter();
+  const { status } = useSession();
   const uid = useId();
   const passwordInputRef = useRef<HTMLInputElement>(null);
 
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
-  const [rememberMe, setRememberMe] = useState(false);
+  const [rememberMe, setRememberMe] = useState(true);
   const [showPassword, setShowPassword] = useState(false);
   const [capsLockOn, setCapsLockOn] = useState(false);
 
@@ -26,6 +27,13 @@ export default function SignInPage() {
   const [emailBad, setEmailBad] = useState(false);
   const [pwBad, setPwBad] = useState(false);
   const [shaking, setShaking] = useState(false);
+
+  // Nếu đã đăng nhập sẵn thì vào thẳng Dashboard
+  useEffect(() => {
+    if (status === "authenticated") {
+      router.replace("/dashboard");
+    }
+  }, [status, router]);
 
   // Tự động load Email nếu trước đó đã chọn "Ghi nhớ tôi"
   useEffect(() => {

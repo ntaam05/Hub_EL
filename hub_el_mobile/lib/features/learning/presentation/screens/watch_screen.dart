@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'package:dio/dio.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
@@ -41,6 +42,7 @@ class _WatchScreenState extends State<WatchScreen> {
   YoutubePlayerController? _playerController;
   Timer? _heartbeatTimer;
   bool _isFavorited = false;
+  bool _isReported = false;
 
   @override
   void initState() {
@@ -101,6 +103,41 @@ class _WatchScreenState extends State<WatchScreen> {
     } catch (_) {}
   }
 
+  Future<String?> _submitReport(String reason) async {
+    try {
+      final dioClient = DioClient();
+      final res = await dioClient.dio.post(
+        ApiEndpoints.videoReport,
+        data: {
+          'videoId': _currentVideo.videoId,
+          'title': _currentVideo.title,
+          'channelName': _currentVideo.channelTitle,
+          'reason': reason,
+        },
+      );
+      if (res.data is Map && res.data['success'] == true) {
+        if (mounted) {
+          setState(() {
+            _isReported = true;
+          });
+        }
+        return null;
+      }
+      if (res.data is Map && res.data['error'] != null) {
+        return res.data['error'].toString();
+      }
+      return 'Không thể gửi báo cáo. Vui lòng thử lại.';
+    } on DioException catch (e) {
+      final data = e.response?.data;
+      if (data is Map && data['error'] != null) {
+        return data['error'].toString();
+      }
+      return 'Lỗi kết nối máy chủ. Vui lòng thử lại.';
+    } catch (_) {
+      return 'Có lỗi xảy ra khi gửi báo cáo. Vui lòng thử lại.';
+    }
+  }
+
   void _switchVideo(VideoItemEntity newVideo) {
     // Lưu tiến độ video cũ trước khi chuyển
     context.read<WatchBloc>().add(const WatchProgressSyncRequested());
@@ -109,6 +146,7 @@ class _WatchScreenState extends State<WatchScreen> {
     setState(() {
       _currentVideo = newVideo;
       _isFavorited = false;
+      _isReported = false;
     });
     context.read<WatchBloc>().add(WatchInitRequested(newVideo));
     _checkFavoriteStatus();
@@ -242,7 +280,10 @@ class _WatchScreenState extends State<WatchScreen> {
                 VideoActionsRow(
                   video: _currentVideo,
                   isLiked: _isFavorited,
+                  isReported: _isReported,
                   onLikeToggle: _toggleFavorite,
+                  onReportTap: () => _playerController?.pauseVideo(),
+                  onReportSubmit: _submitReport,
                 ),
                 AppSpacing.gapV20,
 

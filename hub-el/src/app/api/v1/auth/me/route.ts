@@ -37,6 +37,21 @@ export async function GET(req: Request) {
       );
     }
 
+    // Kiểm tra xem tài khoản có vừa đăng nhập trên Web sau thời điểm cấp token Mobile không
+    const lastWebLogin = (global as any).__lastWebLoginAt?.get(decoded.id) as number | undefined;
+    if (lastWebLogin && (!decoded.iat || lastWebLogin > decoded.iat * 1000)) {
+      return NextResponse.json(
+        {
+          success: false,
+          error: {
+            code: "SESSION_KICKED",
+            message: "Tài khoản của bạn vừa được đăng nhập trên Web. Vui lòng đăng nhập lại.",
+          },
+        },
+        { status: 401 }
+      );
+    }
+
     // Đồng bộ trạng thái user (chuỗi streak đứt ngày hôm qua, năng lượng vượt trần)
     await syncUserStatus(decoded.id);
 

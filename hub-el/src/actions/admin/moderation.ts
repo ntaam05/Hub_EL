@@ -46,41 +46,101 @@ export async function getPendingReportsAction() {
   }
 }
 
+const REPORT_BAN_REWARD_COINS = 5;
+
 // Xử lý hàng loạt báo cáo cho 1 video
 export async function resolveReportGroupAction(videoId: string, actionType: "BAN" | "IGNORE", adminName: string) {
   try {
-    // 1. Cập nhật trạng thái cho TẤT CẢ các report của video này
-    await prisma.reportedVideo.updateMany({
-      where: { videoId, status: "PENDING" },
-      data: { status: actionType === "BAN" ? "RESOLVED" : "IGNORED" }
-    });
+    const result = await prisma.$transaction(async (tx) => {
+      // 1. Lấy tất cả báo cáo PENDING của video này trước khi cập nhật
+      const pendingReports = await tx.reportedVideo.findMany({
+        where: { videoId, status: "PENDING" },
+        select: {
+          id: true,
+          title: true,
+          channelName: true,
+          reportedBy: true,
+        },
+      });
 
-    // 2. Nếu Admin chọn CẤM, đưa video này vào danh sách Tử hình (ModeratedVideo)
-    if (actionType === "BAN") {
-      const sampleReport = await prisma.reportedVideo.findFirst({ where: { videoId } });
-      const existing = await prisma.moderatedVideo.findUnique({ where: { videoId } });
-      
-      if (!existing) {
-        await prisma.moderatedVideo.create({
-          data: {
+      // 2. Cập nhật trạng thái cho TẤT CẢ các report PENDING của video này
+      await tx.reportedVideo.updateMany({
+        where: { videoId, status: "PENDING" },
+        data: { status: actionType === "BAN" ? "RESOLVED" : "IGNORED" },
+      });
+
+      let rewardedCount = 0;
+
+      // 3. Nếu Admin chọn CẤM, đưa video này vào danh sách cấm (ModeratedVideo) và thưởng 5 xu cho người báo cáo
+      if (actionType === "BAN") {
+        const sampleReport =
+          pendingReports[0] ??
+          (await tx.reportedVideo.findFirst({ where: { videoId } }));
+        const videoTitle = sampleReport?.title || "Unknown";
+
+        await tx.moderatedVideo.upsert({
+          where: { videoId },
+          create: {
             videoId,
-            title: sampleReport?.title || "Unknown",
+            title: videoTitle,
             channelName: sampleReport?.channelName,
             status: "BANNED",
             reason: `Bị cấm do cộng đồng báo cáo`,
-            moderatedBy: adminName
+            moderatedBy: adminName,
+          },
+          update: {
+            status: "BANNED",
+            moderatedBy: adminName,
+            reason: `Bị cấm do cộng đồng báo cáo`,
+          },
+        });
+
+        // Lọc danh sách người báo cáo duy nhất (mỗi người chỉ nhận 5 xu 1 lần cho video này)
+        const uniqueReporterIds = Array.from(
+          new Set(
+            pendingReports
+              .map((r) => r.reportedBy?.trim())
+              .filter((id): id is string => Boolean(id))
+          )
+        );
+
+        if (uniqueReporterIds.length > 0) {
+          const validUsers = await tx.user.findMany({
+            where: { id: { in: uniqueReporterIds } },
+            select: { id: true },
+          });
+
+          const rewardReason = `Thưởng báo cáo video vi phạm: ${videoTitle}`.slice(0, 255);
+
+          for (const user of validUsers) {
+            await tx.user.update({
+              where: { id: user.id },
+              data: { freeCoins: { increment: REPORT_BAN_REWARD_COINS } },
+            });
+
+            await tx.coinTransaction.create({
+              data: {
+                userId: user.id,
+                amount: REPORT_BAN_REWARD_COINS,
+                currencyType: "FREE",
+                reason: rewardReason,
+              },
+            });
           }
-        });
-      } else {
-        await prisma.moderatedVideo.update({
-          where: { videoId },
-          data: { status: "BANNED", moderatedBy: adminName, reason: `Bị cấm do cộng đồng báo cáo` }
-        });
+
+          rewardedCount = validUsers.length;
+        }
       }
-    }
+
+      return { rewardedCount };
+    });
 
     revalidatePath('/admin/moderation');
-    return { success: true };
+    return {
+      success: true,
+      rewardedCount: result.rewardedCount,
+      rewardCoins: actionType === "BAN" ? REPORT_BAN_REWARD_COINS : 0,
+    };
   } catch (error: any) {
     return { success: false, error: error.message };
   }

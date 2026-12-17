@@ -42,6 +42,7 @@ abstract class ApiEndpoints {
   static String playlistProgress(String playlistId) => '/api/v1/courses?playlistId=$playlistId';
   static const String favoriteVideos = '/api/v1/videos/favorite';
   static String checkFavoriteVideo(String videoId) => '/api/v1/videos/favorite?videoId=$videoId';
+  static const String videoReport = '/api/v1/videos/report';
   static const String userFullStats = '/api/v1/stats';
   static String videoDetail(String videoId) => '/api/v1/videos/$videoId';
   static String videoRelated(String videoId) => '/api/v1/videos/$videoId/related';

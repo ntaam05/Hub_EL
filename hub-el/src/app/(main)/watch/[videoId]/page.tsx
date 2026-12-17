@@ -59,35 +59,48 @@ const ReportButton = ({
   showNotification: Function;
 }) => {
   const [showModal, setShowModal] = useState(false);
-  const [reason, setReason] = useState("");
+  const [selectedReason, setSelectedReason] = useState("");
+  const [customDetail, setCustomDetail] = useState("");
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [isReported, setIsReported] = useState(false);
+
+  const buildFinalReason = () => {
+    const trimmedDetail = customDetail.trim();
+    if (selectedReason && trimmedDetail) {
+      return `${selectedReason} — ${trimmedDetail}`;
+    }
+    return selectedReason || trimmedDetail;
+  };
+
+  const finalReason = buildFinalReason();
 
   const handleSubmit = async () => {
     if (!userId)
       return showNotification("Vui lòng đăng nhập để báo cáo video", "error");
-    if (!reason.trim())
-      return showNotification("Vui lòng chọn hoặc nhập lý do", "error");
+    if (!finalReason)
+      return showNotification("Vui lòng chọn lý do hoặc nhập mô tả lỗi", "error");
 
     setIsSubmitting(true);
     const res = await reportVideoAction({
       videoId: video.videoId,
       title: video.title,
       channelName: video.channelTitle || "Kênh ẩn danh",
-      reason: reason,
+      reason: finalReason,
       userId: userId,
     });
 
     if (res.success) {
       setIsReported(true);
       setShowModal(false);
+      setSelectedReason("");
+      setCustomDetail("");
       showNotification(
-        "Báo cáo đã được gửi đến Ban quản trị xem xét",
+        "Báo cáo đã được gửi đến Ban quản trị xem xét. Nếu video bị xác nhận lỗi và cấm, bạn sẽ nhận được +5 xu!",
         "success",
         "Đã gửi báo cáo"
       );
     } else {
-      showNotification("Có lỗi xảy ra khi gửi báo cáo: " + res.error, "error");
+      showNotification(res.error || "Có lỗi xảy ra khi gửi báo cáo", "error");
     }
     setIsSubmitting(false);
   };
@@ -132,18 +145,22 @@ const ReportButton = ({
               />
               Báo cáo video này
             </h3>
-            <p className="text-xs text-[var(--ux-ink-2)] mb-4">
-              Giúp cộng đồng loại bỏ nội dung giải trí hoặc sai lệch kiến thức
+            <p className="text-xs text-[var(--ux-ink-2)] mb-3">
+              Giúp cộng đồng loại bỏ nội dung giải trí hoặc sai lệch kiến thức.
             </p>
+            <div className="mb-4 px-3 py-2 rounded-xl bg-amber-500/10 border border-amber-500/25 text-xs text-amber-600 dark:text-amber-400 flex items-center gap-2 font-medium">
+              <Coins className="w-4 h-4 shrink-0" />
+              <span>Nếu Admin xác nhận video lỗi và cấm, bạn sẽ nhận được +5 xu!</span>
+            </div>
 
             <div className="flex flex-col gap-2 mb-4">
               {predefinedReasons.map((r) => (
                 <button
                   key={r}
                   type="button"
-                  onClick={() => setReason(r)}
+                  onClick={() => setSelectedReason(selectedReason === r ? "" : r)}
                   className={`text-left px-3.5 py-2.5 rounded-xl border text-xs sm:text-sm font-medium transition-colors ${
-                    reason === r
+                    selectedReason === r
                       ? "bg-[var(--ux-warn)]/12 border-[var(--ux-warn)]/40 text-[var(--ux-warn)]"
                       : "bg-[var(--ux-surface-2)] border-[var(--ux-line)] text-[var(--ux-ink)] hover:border-[var(--ux-line-2)]"
                   }`}
@@ -152,9 +169,10 @@ const ReportButton = ({
                 </button>
               ))}
               <textarea
-                placeholder="Hoặc nhập chi tiết lý do khác"
-                value={!predefinedReasons.includes(reason) ? reason : ""}
-                onChange={(e) => setReason(e.target.value)}
+                placeholder="Mô tả chi tiết lỗi (VD: phút 3:20 giải sai, video không liên quan bài học...)"
+                value={customDetail}
+                onChange={(e) => setCustomDetail(e.target.value)}
+                maxLength={400}
                 className="w-full p-3 rounded-xl border border-[var(--ux-line)] bg-[var(--ux-surface-2)] text-[var(--ux-ink)] placeholder:text-[var(--ux-ink-3)] text-xs sm:text-sm outline-none focus:border-[var(--ux-accent)] mt-1"
                 rows={3}
               />
@@ -171,7 +189,7 @@ const ReportButton = ({
               <button
                 type="button"
                 onClick={handleSubmit}
-                disabled={isSubmitting || !reason}
+                disabled={isSubmitting || !finalReason}
                 className="flex-1 py-2.5 rounded-xl text-xs sm:text-sm font-medium text-white bg-[var(--ux-warn)] hover:opacity-90 disabled:opacity-45 flex items-center justify-center gap-2 transition-opacity"
               >
                 {isSubmitting ? (

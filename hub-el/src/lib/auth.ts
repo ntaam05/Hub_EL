@@ -18,7 +18,10 @@ export const { handlers, signIn, signOut, auth } = NextAuth({
   trustHost: true,
   adapter: PrismaAdapter(prisma),
   
-  session: { strategy: "jwt" }, 
+  session: {
+    strategy: "jwt",
+    maxAge: 30 * 24 * 60 * 60, // Lưu phiên đăng nhập 30 ngày (giữ nguyên khi restart server)
+  }, 
 
   providers: [
     Google({
@@ -89,11 +92,17 @@ export const { handlers, signIn, signOut, auth } = NextAuth({
           return "/?error=banned"; 
         }
 
-        if (dbUser?.id && (global as any).__socketIo) {
-          (global as any).__socketIo.to(dbUser.id).emit("session_kicked", {
-            source: "web",
-            message: "Tài khoản của bạn vừa được đăng nhập trên Web. Vui lòng xác nhận để đăng xuất.",
-          });
+        if (dbUser?.id) {
+          const g = global as any;
+          if (!g.__lastWebLoginAt) g.__lastWebLoginAt = new Map<string, number>();
+          g.__lastWebLoginAt.set(dbUser.id, Date.now());
+
+          if (g.__socketIo) {
+            g.__socketIo.to(dbUser.id).emit("session_kicked", {
+              source: "web",
+              message: "Tài khoản của bạn vừa được đăng nhập trên Web. Vui lòng xác nhận để đăng xuất.",
+            });
+          }
         }
 
         return true; 
