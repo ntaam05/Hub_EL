@@ -1,6 +1,8 @@
 import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:google_sign_in/google_sign_in.dart';
 import '../../../../core/constants/app_environment.dart';
+import '../../../../core/network/connectivity_service.dart';
+import '../../../../core/storage/offline_cache_service.dart';
 import '../../domain/usecases/check_auth_status_usecase.dart';
 import '../../domain/usecases/forgot_password_usecase.dart';
 import '../../domain/usecases/google_sign_in_usecase.dart';
@@ -85,6 +87,13 @@ class AuthBloc extends Bloc<AuthEvent, AuthState> {
     Emitter<AuthState> emit,
   ) async {
     emit(const AuthLoading(message: 'Đang đăng nhập...'));
+    final offlineCache = OfflineCacheService();
+    if (event.rememberMe && event.email.trim().isNotEmpty) {
+      await offlineCache.saveRememberedEmail(event.email.trim());
+    } else if (!event.rememberMe) {
+      await offlineCache.clearRememberedEmail();
+    }
+
     final result = await loginUseCase(
       email: event.email,
       password: event.password,
@@ -212,7 +221,13 @@ class AuthBloc extends Bloc<AuthEvent, AuthState> {
           message: 'Google OAuth trên Android yêu cầu đăng ký SHA-1 và Package Name trên Google Cloud Console.',
         ));
       } else if (errorStr.contains('network_error') || errorStr.contains('7')) {
-        emit(const AuthFailure(message: 'Lỗi kết nối mạng khi xác thực với Google.', code: 'GOOGLE_SIGN_IN_FAILED'));
+        ConnectivityService.instance.setOffline(true);
+        final cachedUser = await OfflineCacheService().getCachedUser();
+        if (cachedUser != null) {
+          emit(Authenticated(user: cachedUser));
+        } else {
+          emit(const AuthFailure(message: 'Lỗi kết nối mạng khi xác thực với Google.', code: 'GOOGLE_SIGN_IN_FAILED'));
+        }
       } else {
         emit(AuthFailure(message: 'Đăng nhập Google thất bại: $e', code: 'GOOGLE_SIGN_IN_FAILED'));
       }
@@ -325,7 +340,11 @@ class AuthBloc extends Bloc<AuthEvent, AuthState> {
           emit(Authenticated(user: user));
         }
       },
-      onFailure: (_) {},
+      onFailure: (failure) {
+        if (failure.code == 'SESSION_KICKED') {
+          add(const AuthLogoutRequested());
+        }
+      },
     );
   }
 }

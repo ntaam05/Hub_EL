@@ -1,5 +1,7 @@
+import 'dart:io';
 import 'package:dio/dio.dart';
 import '../../errors/app_exceptions.dart';
+import '../connectivity_service.dart';
 
 /// Interceptor phân rã lỗi HTTP từ Dio thành các AppException có cấu trúc
 class ErrorInterceptor extends Interceptor {
@@ -25,12 +27,14 @@ class ErrorInterceptor extends Interceptor {
       case DioExceptionType.connectionTimeout:
       case DioExceptionType.sendTimeout:
       case DioExceptionType.receiveTimeout:
+        ConnectivityService.instance.setOffline(true);
         return const NetworkException(
           'Kết nối đến máy chủ quá thời gian quy định (Timeout). Vui lòng thử lại.',
           'CONNECTION_TIMEOUT',
         );
 
       case DioExceptionType.connectionError:
+        ConnectivityService.instance.setOffline(true);
         return const NetworkException(
           'Không thể kết nối đến máy chủ. Vui lòng kiểm tra lại kết nối mạng.',
           'NO_INTERNET',
@@ -55,6 +59,16 @@ class ErrorInterceptor extends Interceptor {
       default:
         if (err.error is AppException) {
           return err.error as AppException;
+        }
+        if (err.error is SocketException ||
+            (err.message?.toLowerCase().contains('socketexception') ?? false) ||
+            (err.message?.toLowerCase().contains('failed host lookup') ?? false) ||
+            (err.message?.toLowerCase().contains('network is unreachable') ?? false)) {
+          ConnectivityService.instance.setOffline(true);
+          return const NetworkException(
+            'Không thể kết nối đến máy chủ. Vui lòng kiểm tra lại kết nối mạng.',
+            'NO_INTERNET',
+          );
         }
         return UnknownException(
           err.message ?? 'Đã xảy ra sự cố không mong muốn.',

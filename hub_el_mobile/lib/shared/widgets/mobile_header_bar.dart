@@ -3,6 +3,7 @@ import 'dart:ui';
 import 'package:flutter/material.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
+import '../../core/network/connectivity_service.dart';
 import '../../core/theme/app_colors.dart';
 import '../../core/theme/app_spacing.dart';
 import '../../core/theme/app_text_styles.dart';
@@ -129,6 +130,16 @@ class _MobileHeaderBarState extends State<MobileHeaderBar> {
   }
 
   void _openProfileMenu(BuildContext context) {
+    if (ConnectivityService.instance.isOffline.value) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text('Bạn đang ngoại tuyến. Chỉ có thể dùng Góc Luyện Tập.'),
+          backgroundColor: AppColors.warning,
+          behavior: SnackBarBehavior.floating,
+        ),
+      );
+      return;
+    }
     final isDark = Theme.of(context).brightness == Brightness.dark;
     final reqXp = 500 + (widget.user.level * widget.user.level * 20);
     final xpPercent = (widget.user.xp / reqXp).clamp(0.0, 1.0);
@@ -497,6 +508,16 @@ class _MobileHeaderBarState extends State<MobileHeaderBar> {
                 const SizedBox(width: 6),
                 InkWell(
                   onTap: () {
+                    if (ConnectivityService.instance.isOffline.value) {
+                      ScaffoldMessenger.of(context).showSnackBar(
+                        const SnackBar(
+                          content: Text('Không có mạng. Tìm kiếm cần kết nối Internet.'),
+                          backgroundColor: AppColors.warning,
+                          behavior: SnackBarBehavior.floating,
+                        ),
+                      );
+                      return;
+                    }
                     setState(() {
                       _isSearchOpen = true;
                       _isLinkOpen = false;
@@ -519,10 +540,22 @@ class _MobileHeaderBarState extends State<MobileHeaderBar> {
                 ),
                 const SizedBox(width: 4),
                 InkWell(
-                  onTap: () => setState(() {
-                    _isLinkOpen = true;
-                    _isSearchOpen = false;
-                  }),
+                  onTap: () {
+                    if (ConnectivityService.instance.isOffline.value) {
+                      ScaffoldMessenger.of(context).showSnackBar(
+                        const SnackBar(
+                          content: Text('Không có mạng. Mở link YouTube cần kết nối Internet.'),
+                          backgroundColor: AppColors.warning,
+                          behavior: SnackBarBehavior.floating,
+                        ),
+                      );
+                      return;
+                    }
+                    setState(() {
+                      _isLinkOpen = true;
+                      _isSearchOpen = false;
+                    });
+                  },
                   borderRadius: BorderRadius.circular(999),
                   child: Container(
                     padding: const EdgeInsets.all(6),

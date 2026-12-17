@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
 
+import '../../../../core/storage/offline_cache_service.dart';
 import '../../../../core/theme/app_colors.dart';
 import '../../../../core/theme/app_spacing.dart';
 import '../../../../core/theme/app_text_styles.dart';
@@ -25,8 +26,24 @@ class _LoginScreenState extends State<LoginScreen> {
   final _formKey = GlobalKey<FormState>();
   final _emailController = TextEditingController();
   final _passwordController = TextEditingController();
-  bool _rememberMe = false;
+  bool _rememberMe = true;
   int _shakeTrigger = 0;
+
+  @override
+  void initState() {
+    super.initState();
+    _loadRememberedEmail();
+  }
+
+  Future<void> _loadRememberedEmail() async {
+    final savedEmail = await OfflineCacheService().getRememberedEmail();
+    if (mounted && savedEmail != null && savedEmail.isNotEmpty) {
+      setState(() {
+        _emailController.text = savedEmail;
+        _rememberMe = true;
+      });
+    }
+  }
 
   @override
   void dispose() {
@@ -391,7 +408,27 @@ class _LoginScreenState extends State<LoginScreen> {
                           );
                         },
                       ),
-                      AppSpacing.gapV32,
+                      AppSpacing.gapV12,
+
+                      // NÚT VÀO CHẾ ĐỘ NGOẠI TUYẾN (KHI MẤT MẠNG)
+                      TextButton.icon(
+                        onPressed: isLoading
+                            ? null
+                            : () {
+                                context.read<AuthBloc>().add(
+                                  AuthLoginSubmitted(
+                                    email: _emailController.text.trim(),
+                                    password: _passwordController.text,
+                                  ),
+                                );
+                              },
+                        icon: const Icon(LucideIcons.wifiOff, size: 15),
+                        label: const Text(
+                          'Vào chế độ Ngoại tuyến (Ôn tập Offline)',
+                          style: TextStyle(fontWeight: FontWeight.w600, fontSize: 13),
+                        ),
+                      ),
+                      AppSpacing.gapV20,
 
                       // LINK ĐĂNG KÝ
                       Row(

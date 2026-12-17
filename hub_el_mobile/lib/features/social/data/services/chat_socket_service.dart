@@ -9,6 +9,8 @@ class ChatSocketService {
   final ITokenStorageService? tokenStorage;
   IO.Socket? _socket;
   String? _connectedUserId;
+  void Function(Map<String, dynamic> data)? _onProfileUpdatedCallback;
+  void Function(Map<String, dynamic> data)? _onSessionKickedCallback;
 
   ChatSocketService({this.tokenStorage});
 
@@ -32,6 +34,7 @@ class ChatSocketService {
     final builder = IO.OptionBuilder()
         .setTransports(['websocket', 'polling'])
         .disableAutoConnect()
+        .enableForceNew()
         .enableReconnection()
         .setReconnectionAttempts(10)
         .setReconnectionDelay(1000);
@@ -48,6 +51,13 @@ class ChatSocketService {
       // Tham gia phòng nhận tin nhắn của chính mình
       _socket!.emit('join_room', currentUserId);
     });
+
+    if (_onProfileUpdatedCallback != null) {
+      _attachProfileUpdatedListener(_onProfileUpdatedCallback!);
+    }
+    if (_onSessionKickedCallback != null) {
+      _attachSessionKickedListener(_onSessionKickedCallback!);
+    }
 
     _socket!.onDisconnect((_) {
       debugPrint('🔴 [Socket.IO] Đã ngắt kết nối');
@@ -98,6 +108,11 @@ class ChatSocketService {
 
   /// Đăng ký hàm lắng nghe cập nhật hồ sơ / ảnh đại diện realtime
   void onProfileUpdated(void Function(Map<String, dynamic> data) onUpdated) {
+    _onProfileUpdatedCallback = onUpdated;
+    _attachProfileUpdatedListener(onUpdated);
+  }
+
+  void _attachProfileUpdatedListener(void Function(Map<String, dynamic> data) onUpdated) {
     _socket?.off('profile_updated');
     _socket?.on('profile_updated', (data) {
       debugPrint('📥 [Socket.IO] Nhận cập nhật hồ sơ realtime');
@@ -111,6 +126,11 @@ class ChatSocketService {
 
   /// Đăng ký hàm lắng nghe thông báo tài khoản bị đăng nhập ở nơi khác
   void onSessionKicked(void Function(Map<String, dynamic> data) onKicked) {
+    _onSessionKickedCallback = onKicked;
+    _attachSessionKickedListener(onKicked);
+  }
+
+  void _attachSessionKickedListener(void Function(Map<String, dynamic> data) onKicked) {
     _socket?.off('session_kicked');
     _socket?.on('session_kicked', (data) {
       debugPrint('⚠️ [Socket.IO] Nhận thông báo đăng nhập nơi khác: $data');
@@ -126,6 +146,8 @@ class ChatSocketService {
 
   /// Ngắt kết nối socket
   void disconnect() {
+    _onProfileUpdatedCallback = null;
+    _onSessionKickedCallback = null;
     _socket?.off('receive_message');
     _socket?.off('profile_updated');
     _socket?.off('session_kicked');
