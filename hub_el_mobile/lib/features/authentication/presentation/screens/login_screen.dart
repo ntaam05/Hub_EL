@@ -405,7 +405,7 @@ class _LoginScreenState extends State<LoginScreen> {
                         isLoading: isLoading,
                         onPressed: () {
                           context.read<AuthBloc>().add(
-                            const AuthGoogleSignInRequested(),
+                            AuthGoogleSignInRequested(rememberMe: _rememberMe),
                           );
                         },
                       ),

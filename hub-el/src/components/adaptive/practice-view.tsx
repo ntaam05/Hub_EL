@@ -9,6 +9,14 @@ import { createPracticeAction, submitPracticeAction } from "@/actions/adaptive/i
 import type { PracticeResult } from "@/services/adaptive/practice.service";
 import { formatScore, StatusBadge } from "./mastery-status";
 import { card, DeltaText, ErrorBox, Spinner, useLoader } from "./ui-kit";
+import "@/app/(main)/dashboard/lucian-dashboard.css";
+
+const METEORS = [
+  { top: "8%", left: "24%", len: "145px", dur: "4.8s", del: "0.2s" },
+  { top: "22%", left: "66%", len: "175px", dur: "5.5s", del: "1.4s" },
+  { top: "45%", left: "44%", len: "155px", dur: "5.1s", del: "0.8s" },
+  { top: "68%", left: "80%", len: "135px", dur: "4.6s", del: "2.3s" },
+];
 
 const LETTERS = ["A", "B", "C", "D", "E", "F"];
 const SIZE = 10;
@@ -156,9 +164,27 @@ export function PracticeView({ topicIds }: { topicIds: number[] }) {
   }
 
   return (
-    <div className="min-h-[calc(100vh-64px)] bg-slate-50 p-4 pb-24 dark:bg-[#050810] md:p-6 lg:p-8">
-      <div className="mx-auto w-full max-w-3xl space-y-6">
-        <div className={cn(card, "p-6")}>
+    <div className="ux dash-bg-gradient relative min-h-screen w-full overflow-x-hidden">
+      <div className="dash-meteors" aria-hidden="true">
+        {METEORS.map((m, idx) => (
+          <span
+            key={idx}
+            className="dash-meteor"
+            style={
+              {
+                "--my": m.top,
+                "--mx": m.left,
+                "--mlen": m.len,
+                "--mdur": m.dur,
+                "--mdel": m.del,
+              } as React.CSSProperties
+            }
+          />
+        ))}
+      </div>
+
+      <div className="relative z-10 w-full px-4 sm:px-6 pb-24 md:pb-8 pt-5 space-y-5">
+        <div className="dash-hero-card rounded-2xl ux-reveal p-5 sm:p-6" style={{ "--stagger": "0ms" } as React.CSSProperties}>
           <Link href="/insights" className="mb-4 inline-flex items-center gap-1.5 text-sm font-bold text-slate-500 hover:text-blue-600 dark:text-slate-400 dark:hover:text-blue-400">
             <ArrowLeft size={16} /> Phân tích học tập
           </Link>

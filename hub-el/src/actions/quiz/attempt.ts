@@ -19,6 +19,7 @@ import {
   getUserQuizHistoryService,
 } from "@/services/quiz.service";
 import { updateTaskProgressService } from "@/services/video-actions.service";
+import { recordQuizSessionLearningSafely } from "@/services/adaptive/quiz-session-learning.service";
 
 export async function getUserQuizHistoryAction() {
   const session = await auth();
@@ -199,6 +200,17 @@ export async function submitTopicReviewSessionAction(data: {
       return { success: false as const, error: "Thiếu thông tin phiên thi tổng kết!" };
     }
 
+    let adaptiveReviewPayload: {
+      questions: ReturnType<typeof parseStoredQuestionsStrict>;
+      verifiedAnswers: Array<{
+        questionId: string;
+        selectedOption: string;
+        correctAnswer: string;
+        isCorrect: boolean;
+        answeredAt: string;
+      }>;
+    } | null = null;
+
     const txResult = await prisma.$transaction(async (tx) => {
       const initialSession = await tx.quizSession.findUnique({ where: { id: sessionId } });
       if (!initialSession || initialSession.userId !== userId) {
@@ -303,6 +315,11 @@ export async function submitTopicReviewSessionAction(data: {
         data: { summaryScore: score },
       });
 
+      adaptiveReviewPayload = {
+        questions,
+        verifiedAnswers,
+      };
+
       return {
         success: true as const,
         data: {
@@ -319,6 +336,26 @@ export async function submitTopicReviewSessionAction(data: {
       updateTaskProgressService(userId, "QUIZ_ATTEMPT", txResult.data.total).catch(() => {});
       if (txResult.data.correct > 0) {
         updateTaskProgressService(userId, "QUIZ_CORRECT", txResult.data.correct).catch(() => {});
+      }
+      if (adaptiveReviewPayload) {
+        const reviewPayload = adaptiveReviewPayload as {
+          questions: ReturnType<typeof parseStoredQuestionsStrict>;
+          verifiedAnswers: Array<{
+            questionId: string;
+            selectedOption: string;
+            correctAnswer: string;
+            isCorrect: boolean;
+            answeredAt: string;
+          }>;
+        };
+        await recordQuizSessionLearningSafely({
+          userId,
+          sessionId,
+          youtubeVideoId: `playlist:${playlistId}`,
+          questions: reviewPayload.questions,
+          verifiedAnswers: reviewPayload.verifiedAnswers,
+          defaultDifficulty: 3,
+        });
       }
     }
 

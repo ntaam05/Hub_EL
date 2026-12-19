@@ -4,6 +4,7 @@ import type { Prisma } from "@prisma/client";
 import { prisma } from "@/lib/prisma";
 import { applyExpAndRewardsInTx, getMaxEnergy } from "@/lib/leveling";
 import { generateQuizService, type QuizOptionKey } from "@/lib/quiz/gemini";
+import { recordQuizSessionLearningSafely } from "@/services/adaptive/quiz-session-learning.service";
 import { getVideoContext } from "@/lib/video/youtube";
 import {
   QUIZ_SESSION_MODE,
@@ -684,7 +685,14 @@ export async function finalizeAndSubmitQuizSessionService(input: {
   }
 
   try {
-    return await withDeadlockRetry(() =>
+    let adaptivePayload: {
+      youtubeVideoId: string;
+      questions: StoredQuizQuestion[];
+      verifiedAnswers: VerifiedQuizAnswer[];
+      defaultDifficulty: number;
+    } | null = null;
+
+    const txResult = await withDeadlockRetry(() =>
       prisma.$transaction(async (tx) => {
         // Khóa tuần tự theo dòng User (UPDLOCK, ROWLOCK) để hai QuizSession khác nhau
         // của cùng (userId, videoId) không đọc/tính trùng newlyCorrected hoặc chèn 2 QuizAttempt.
@@ -1039,6 +1047,13 @@ export async function finalizeAndSubmitQuizSessionService(input: {
           );
         }
 
+        adaptivePayload = {
+          youtubeVideoId: session.youtubeVideoId,
+          questions,
+          verifiedAnswers,
+          defaultDifficulty: session.currentDifficulty || 3,
+        };
+
         return {
           success: true,
           data: {
@@ -1059,6 +1074,39 @@ export async function finalizeAndSubmitQuizSessionService(input: {
         };
       })
     );
+
+    if (txResult.success && adaptivePayload) {
+      const payload = adaptivePayload as {
+        youtubeVideoId: string;
+        questions: StoredQuizQuestion[];
+        verifiedAnswers: VerifiedQuizAnswer[];
+        defaultDifficulty: number;
+      };
+      await recordQuizSessionLearningSafely({
+        userId: cleanUserId,
+        sessionId: cleanSessionId,
+        youtubeVideoId: payload.youtubeVideoId,
+        questions: payload.questions,
+        verifiedAnswers: payload.verifiedAnswers,
+        defaultDifficulty: payload.defaultDifficulty,
+      });
+    }
+
+    return txResult as ServiceResult<{
+      sessionId: string;
+      attemptId: number;
+      status: "SUBMITTED";
+      score: number;
+      correctCount: number;
+      totalQuizzes: number;
+      newlyCorrected: number;
+      earnedXP: number;
+      earnedCoins: number;
+      newLevel: number;
+      hasLeveledUp: boolean;
+      userStats?: unknown;
+      verifiedAnswers: VerifiedQuizAnswer[];
+    }>;
   } catch (error) {
     return handleSessionError(error);
   }

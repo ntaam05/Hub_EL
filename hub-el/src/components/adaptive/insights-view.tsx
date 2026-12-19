@@ -19,6 +19,14 @@ import { ProgressChart } from "./progress-chart";
 import { card, DeltaText, ErrorBox, SectionTitle, Spinner, useLoader } from "./ui-kit";
 import { RecommendationsPanel } from "./recommendations-panel";
 import { AiInsightPanel } from "./ai-insight-panel";
+import "@/app/(main)/dashboard/lucian-dashboard.css";
+
+const METEORS = [
+  { top: "8%", left: "24%", len: "145px", dur: "4.8s", del: "0.2s" },
+  { top: "22%", left: "66%", len: "175px", dur: "5.5s", del: "1.4s" },
+  { top: "45%", left: "44%", len: "155px", dur: "5.1s", del: "0.8s" },
+  { top: "68%", left: "80%", len: "135px", dur: "4.6s", del: "2.3s" },
+];
 
 type TopicItem = InsightsOverview["weakest"][number];
 
@@ -30,36 +38,61 @@ const SORT_OPTIONS = [
 ] as const;
 
 
-function TopicRow({ topic, selected, onSelect }: { topic: TopicItem; selected: boolean; onSelect: (id: number) => void }) {
+function TopicRow({
+  topic,
+  selected,
+  onSelect,
+  showImprove = false,
+}: {
+  topic: TopicItem;
+  selected: boolean;
+  onSelect: (id: number) => void;
+  showImprove?: boolean;
+}) {
   return (
-    <button
-      type="button"
-      onClick={() => onSelect(topic.topicId)}
-      aria-pressed={selected}
+    <div
       className={cn(
-        "w-full text-left rounded-2xl border p-3 transition-colors",
+        "w-full rounded-2xl border p-3 transition-colors",
         selected
           ? "border-blue-300 bg-blue-50/60 dark:border-blue-500/40 dark:bg-blue-500/10"
           : "border-slate-200 dark:border-slate-800 hover:bg-slate-50 dark:hover:bg-slate-800/60"
       )}
     >
-      <div className="flex items-start justify-between gap-3">
-        <div className="min-w-0">
-          <div className="truncate font-bold text-slate-900 dark:text-white">{topic.name}</div>
-          {topic.category && <div className="truncate text-xs text-slate-500 dark:text-slate-400">{topic.category}</div>}
+      <button
+        type="button"
+        onClick={() => onSelect(topic.topicId)}
+        aria-pressed={selected}
+        className="w-full text-left"
+      >
+        <div className="flex items-start justify-between gap-3">
+          <div className="min-w-0">
+            <div className="truncate font-bold text-slate-900 dark:text-white">{topic.name}</div>
+            {topic.category && <div className="truncate text-xs text-slate-500 dark:text-slate-400">{topic.category}</div>}
+          </div>
+          <div className="shrink-0 text-right">
+            <div className="text-lg font-black tabular-nums text-slate-900 dark:text-white">{formatScore(topic.masteryScore)}%</div>
+          </div>
         </div>
-        <div className="shrink-0 text-right">
-          <div className="text-lg font-black tabular-nums text-slate-900 dark:text-white">{formatScore(topic.masteryScore)}</div>
-        </div>
-      </div>
-      <MasteryBar score={topic.masteryScore} status={topic.status} className="mt-2" />
+        <MasteryBar score={topic.masteryScore} status={topic.status} className="mt-2" />
+      </button>
       <div className="mt-2 flex flex-wrap items-center justify-between gap-2 text-xs text-slate-500 dark:text-slate-400">
-        <StatusBadge status={topic.status} />
-        <span>
-          Đúng {topic.correctCount}/{topic.attemptsCount} câu ({formatScore(topic.correctRate)}%)
-        </span>
+        <div className="flex flex-wrap items-center gap-2">
+          <StatusBadge status={topic.status} />
+          <span>
+            Đúng {topic.correctCount}/{topic.attemptsCount} câu ({formatScore(topic.correctRate)}%)
+          </span>
+        </div>
+        {showImprove && (
+          <Link
+            href={`/quizzes?improve=${encodeURIComponent(topic.name)}`}
+            className="inline-flex items-center gap-1 rounded-lg bg-rose-600 px-3 py-1.5 text-xs font-bold text-white shadow-sm transition-colors hover:bg-rose-700"
+          >
+            <Target className="h-3.5 w-3.5" />
+            Cải thiện
+          </Link>
+        )}
       </div>
-    </button>
+    </div>
   );
 }
 
@@ -109,7 +142,6 @@ export function InsightsView() {
 
   const selectTopic = useCallback((id: number) => {
     setSelectedTopicId(id);
-    document.getElementById("insights-progress")?.scrollIntoView({ behavior: "smooth", block: "start" });
   }, []);
 
   const data = overview?.status === "ready" ? overview.data : null;
@@ -120,7 +152,7 @@ export function InsightsView() {
             { label: "Chủ đề đã học", value: String(data.totals.topics) },
             { label: "Câu đã trả lời", value: String(data.totals.attempts) },
             { label: "Tỉ lệ đúng", value: `${formatScore(data.totals.correctRate)}%` },
-            { label: "Thành thạo trung bình", value: formatScore(data.totals.averageMastery) },
+            { label: "Thành thạo trung bình", value: data.totals.averageMastery === null ? "—" : `${formatScore(data.totals.averageMastery)}%` },
           ]
         : [],
     [data]
@@ -135,9 +167,27 @@ export function InsightsView() {
   }
 
   return (
-    <div className="min-h-[calc(100vh-64px)] bg-slate-50 dark:bg-[#050810] p-4 pb-24 md:p-6 lg:p-8">
-      <div className="mx-auto w-full max-w-7xl space-y-6">
-        <div className={cn(card, "ux-reveal relative overflow-hidden p-6 lg:p-8")} style={{ "--stagger": "0ms" } as React.CSSProperties}>
+    <div className="ux dash-bg-gradient relative min-h-screen w-full overflow-x-hidden">
+      <div className="dash-meteors" aria-hidden="true">
+        {METEORS.map((m, idx) => (
+          <span
+            key={idx}
+            className="dash-meteor"
+            style={
+              {
+                "--my": m.top,
+                "--mx": m.left,
+                "--mlen": m.len,
+                "--mdur": m.dur,
+                "--mdel": m.del,
+              } as React.CSSProperties
+            }
+          />
+        ))}
+      </div>
+
+      <div className="relative z-10 w-full px-4 sm:px-6 pb-24 md:pb-8 pt-5 space-y-5">
+        <div className="dash-hero-card rounded-2xl ux-reveal relative overflow-hidden p-5 sm:p-6 lg:p-7" style={{ "--stagger": "0ms" } as React.CSSProperties}>
           <div className="pointer-events-none absolute right-0 top-0 h-64 w-64 rounded-full bg-blue-500/10 blur-[80px]" />
           <button type="button" onClick={() => router.back()} className="mb-4 flex items-center gap-1.5 text-sm font-bold text-slate-500 hover:text-blue-600 dark:text-slate-400 dark:hover:text-blue-400">
             <ArrowLeft size={16} /> Quay lại
@@ -215,13 +265,13 @@ export function InsightsView() {
 
             <div className="grid gap-6 lg:grid-cols-2">
               <section className={cn(card, "ux-reveal p-6")} style={{ "--stagger": "180ms" } as React.CSSProperties}>
-                <SectionTitle icon={Target} title="Cần cải thiện" subtitle="Các chủ đề điểm thấp nhất. Bấm vào để xem tiến bộ." />
+                <SectionTitle icon={Target} title="Cần cải thiện" subtitle="Các video/chủ đề điểm thấp nhất. Bấm Cải thiện để làm lại và đánh giá lại." />
                 {data.weakest.length === 0 ? (
                   <p className="text-sm text-slate-500 dark:text-slate-400">Chưa có chủ đề nào cần cải thiện. Tiếp tục phát huy!</p>
                 ) : (
                   <div className="space-y-2">
                     {data.weakest.map((t) => (
-                      <TopicRow key={t.topicId} topic={t} selected={t.topicId === selectedTopicId} onSelect={selectTopic} />
+                      <TopicRow key={t.topicId} topic={t} selected={t.topicId === selectedTopicId} onSelect={selectTopic} showImprove />
                     ))}
                   </div>
                 )}
@@ -271,7 +321,7 @@ export function InsightsView() {
                 <SectionTitle
                   icon={BrainCircuit}
                   title={history?.status === "ready" ? `Tiến bộ: ${history.data.topic.name}` : "Tiến bộ theo chủ đề"}
-                  subtitle="Điểm thành thạo (0–100) sau mỗi lần học."
+                  subtitle="Tỉ lệ thành thạo (0–100%) sau mỗi lần học."
                 />
                 {historyLoader.loading && <Spinner />}
                 {history?.status === "error" && <ErrorBox message={history.message} onRetry={historyLoader.retry} />}
@@ -312,7 +362,7 @@ export function InsightsView() {
                 <p className="py-6 text-center text-sm text-slate-500 dark:text-slate-400">Không có chủ đề nào ở trạng thái này.</p>
               ) : (
                 <>
-                  <div className="grid gap-2 md:grid-cols-2">
+                  <div className={cn("grid gap-2 md:grid-cols-2 transition-opacity duration-200", topicsLoader.refreshing && "opacity-60")}>
                     {topics.data.items.map((t) => (
                       <TopicRow key={t.topicId} topic={t} selected={t.topicId === selectedTopicId} onSelect={selectTopic} />
                     ))}

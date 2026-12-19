@@ -20,6 +20,7 @@ import 'package:hub_el_mobile/features/authentication/presentation/screens/login
 
 class InMemoryRememberMeStorage implements IRememberMeStorage {
   String? storedEmail;
+  bool rememberMeEnabled = false;
 
   @override
   Future<void> clearRememberedEmail() async {
@@ -34,6 +35,14 @@ class InMemoryRememberMeStorage implements IRememberMeStorage {
     final trimmed = email.trim();
     if (trimmed.isNotEmpty) storedEmail = trimmed;
   }
+
+  @override
+  Future<void> setRememberMeEnabled(bool enabled) async {
+    rememberMeEnabled = enabled;
+  }
+
+  @override
+  Future<bool> isRememberMeEnabled() async => rememberMeEnabled;
 }
 
 class FakeAuthRepoForRememberMe implements IAuthRepository {

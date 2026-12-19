@@ -2,10 +2,12 @@ import { Sidebar } from "@/components/layout/sidebar";
 import { Header } from "@/components/layout/header";
 import { MobileNav } from "@/components/layout/mobile-nav";
 import { PageTransition } from "@/components/layout/PageTransition";
+import { RememberMeGuard } from "@/components/auth/RememberMeGuard";
 
 export default function MainLayout({ children }: { children: React.ReactNode }) {
   return (
     <div className="fixed inset-0 md:static flex h-dvh overflow-hidden bg-slate-50 dark:bg-slate-950">
+      <RememberMeGuard />
       {/* Sidebar - Cố định bên trái trên Desktop */}
       <Sidebar />
 

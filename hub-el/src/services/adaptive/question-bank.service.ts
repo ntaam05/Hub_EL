@@ -91,39 +91,80 @@ async function findOrCreateTopic(candidate: TopicCandidate, categoryId: number |
   }
 }
 
+async function findOrCreateVideoTopic(youtubeVideoId: string, categoryId: number | null): Promise<TopicRow> {
+  const cleanId = youtubeVideoId.trim();
+  const slug = `video-${cleanId.toLowerCase()}`;
+  const video = await prisma.video.findFirst({
+    where: { youtubeUrl: { contains: cleanId } },
+    select: { title: true, categoryId: true },
+  });
+  const rawName = video?.title?.trim() || `Video ${cleanId}`;
+  const name = rawName.length > 150 ? `${rawName.slice(0, 149)}…` : rawName;
+  const resolvedCategoryId = video?.categoryId ?? categoryId;
+
+  const existing = await prisma.knowledgeTopic.findUnique({ where: { slug } });
+  if (existing) {
+    if (existing.name !== name && video?.title?.trim()) {
+      return prisma.knowledgeTopic.update({
+        where: { id: existing.id },
+        data: { name, ...(resolvedCategoryId ? { categoryId: resolvedCategoryId } : {}) },
+      });
+    }
+    return existing;
+  }
+  try {
+    return await prisma.knowledgeTopic.create({
+      data: { slug, name, categoryId: resolvedCategoryId },
+    });
+  } catch (error) {
+    if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === "P2002") {
+      return prisma.knowledgeTopic.findUniqueOrThrow({ where: { slug } });
+    }
+    throw error;
+  }
+}
+
 export async function attachQuestionBank<T>(raw: T, ctx: AdaptiveQuizContext, target: QuestionBankTarget): Promise<T> {
   const isList = Array.isArray(raw);
   const items: unknown[] = isList ? (raw as unknown[]) : raw && typeof raw === "object" ? [raw] : [];
   if (items.length === 0) return raw;
 
   const parsed = items.map(parseGeneratedQuestion);
-  const candidateSlugs = parsed
-    .map((p) => (p ? toTopicSlug(p.topic) : null))
-    .filter((s): s is string => !!s);
-
-  const scope: Prisma.KnowledgeTopicWhereInput[] = [{ slug: { in: candidateSlugs } }];
-  if (ctx.categoryId !== null) scope.push({ categoryId: ctx.categoryId });
-  const known: TopicRow[] = await prisma.knowledgeTopic.findMany({
-    where: { OR: scope },
-    select: { id: true, slug: true, name: true },
-  });
-
   const sourceType = target.sourceType ?? QUESTION_SOURCE.VIDEO;
   const difficulty = normalizeDifficulty(target.difficulty);
 
   const topicsByIndex: (TopicRow | null)[] = [];
-  for (const p of parsed) {
-    if (!p) {
-      topicsByIndex.push(null);
-      continue;
+  if (sourceType === QUESTION_SOURCE.VIDEO && target.sourceRefId.trim()) {
+    // Mỗi video là 1 mục riêng biệt, không gộp chung các video khác nhau
+    const videoTopic = await findOrCreateVideoTopic(target.sourceRefId, ctx.categoryId);
+    for (const p of parsed) {
+      topicsByIndex.push(p ? videoTopic : null);
     }
-    const resolved = resolveTopic(p.topic, known, ctx.categoryName);
-    let topic = known.find((t) => t.slug === resolved.slug);
-    if (!topic) {
-      topic = await findOrCreateTopic(resolved, ctx.categoryId);
-      known.push(topic);
+  } else {
+    const candidateSlugs = parsed
+      .map((p) => (p ? toTopicSlug(p.topic) : null))
+      .filter((s): s is string => !!s);
+
+    const scope: Prisma.KnowledgeTopicWhereInput[] = [{ slug: { in: candidateSlugs } }];
+    if (ctx.categoryId !== null) scope.push({ categoryId: ctx.categoryId });
+    const known: TopicRow[] = await prisma.knowledgeTopic.findMany({
+      where: { OR: scope },
+      select: { id: true, slug: true, name: true },
+    });
+
+    for (const p of parsed) {
+      if (!p) {
+        topicsByIndex.push(null);
+        continue;
+      }
+      const resolved = resolveTopic(p.topic, known, ctx.categoryName);
+      let topic = known.find((t) => t.slug === resolved.slug);
+      if (!topic) {
+        topic = await findOrCreateTopic(resolved, ctx.categoryId);
+        known.push(topic);
+      }
+      topicsByIndex.push(topic);
     }
-    topicsByIndex.push(topic);
   }
 
   const toSave = parsed

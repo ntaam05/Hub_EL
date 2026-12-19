@@ -139,6 +139,10 @@ export async function recordLearningEvents(input: RecordLearningInput): Promise<
         correct: list.filter((a) => a.isCorrect).length,
       });
     }
+
+    // Tự động xóa cache AI Insight để nhận xét mới nhất phản ánh bài vừa làm
+    await tx.adaptiveInsightCache.deleteMany({ where: { userId: input.userId } });
+
     return changes;
   });
 }

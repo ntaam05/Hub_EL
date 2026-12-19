@@ -23,13 +23,13 @@ export const DIFFICULTY = {
 } as const;
 
 export const ADAPTIVE_CONFIG = {
-  initialScore: 50,
+  initialScore: 0,
   learningRate: 0.25,
   difficultyWeights: { 1: 0.6, 2: 0.8, 3: 1.0, 4: 1.2, 5: 1.4 } as Record<number, number>,
   minAttemptsForStatus: 3,
   masteredScore: 80,
-  masteredMinAttempts: 5,
-  masteredMinSessions: 2,
+  masteredMinAttempts: 3,
+  masteredMinSessions: 1,
   weakScore: 60,
   weakConsecutiveWrong: 3,
   minScore: 0,

@@ -3,7 +3,11 @@
 import { useEffect } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { useSession } from "next-auth/react";
+import { signOut, useSession } from "next-auth/react";
+import {
+  clearActiveTabSession,
+  shouldAutoRestoreSession,
+} from "@/lib/remember-me";
 import { 
   Zap, BrainCircuit, ShieldCheck, Star, 
   ChevronDown, Sparkles, ArrowRight, Trophy, 
@@ -14,10 +18,15 @@ export default function HomePage() {
   const router = useRouter();
   const { status } = useSession();
 
-  // Nếu đã đăng nhập sẵn (session lưu từ lần trước), vào thẳng trang chủ Dashboard
+  // Chỉ vào thẳng Dashboard nếu đã chọn "Ghi nhớ tôi" hoặc đang trong phiên tab hiện tại
   useEffect(() => {
     if (status === "authenticated") {
-      router.replace("/dashboard");
+      if (shouldAutoRestoreSession()) {
+        router.replace("/dashboard");
+      } else {
+        clearActiveTabSession();
+        signOut({ redirect: false });
+      }
     }
   }, [status, router]);
 

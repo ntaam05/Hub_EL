@@ -19,6 +19,7 @@ import '../../features/store/presentation/screens/store_screen.dart';
 import '../../features/store/presentation/cubit/store_cubit.dart';
 import '../../features/store/presentation/cubit/store_state.dart';
 import '../../features/achievements/presentation/screens/achievements_screen.dart';
+import '../../features/adaptive/presentation/screens/adaptive_insights_screen.dart';
 import '../../features/vocabulary/presentation/screens/vocabulary_screen.dart';
 import '../../features/profile/presentation/screens/profile_screen.dart';
 import 'resource_pill.dart';
@@ -161,7 +162,7 @@ class _MobileHeaderBarState extends State<MobileHeaderBar> {
           ],
         ),
         child: SafeArea(
-          child: Padding(
+          child: SingleChildScrollView(
             padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 16),
             child: Column(
               mainAxisSize: MainAxisSize.min,
@@ -265,6 +266,20 @@ class _MobileHeaderBarState extends State<MobileHeaderBar> {
                 AppSpacing.gapV12,
 
                 // Các tùy chọn danh mục
+                _buildMenuItem(
+                  icon: LucideIcons.trendingUp,
+                  color: const Color(0xFF14B8A6),
+                  title: 'Phân Tích Học Tập (AI)',
+                  isDark: isDark,
+                  onTap: () {
+                    Navigator.of(ctx).pop();
+                    Navigator.of(context).push(
+                      MaterialPageRoute(
+                        builder: (_) => const AdaptiveInsightsScreen(),
+                      ),
+                    );
+                  },
+                ),
                 _buildMenuItem(
                   icon: LucideIcons.brainCircuit,
                   color: Colors.purpleAccent,

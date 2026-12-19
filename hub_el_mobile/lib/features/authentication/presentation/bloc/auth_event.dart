@@ -44,7 +44,9 @@ class AuthSendOtpRequested extends AuthEvent {
 
 /// Đăng nhập bằng Google
 class AuthGoogleSignInRequested extends AuthEvent {
-  const AuthGoogleSignInRequested();
+  final bool rememberMe;
+
+  const AuthGoogleSignInRequested({this.rememberMe = false});
 }
 
 /// Yêu cầu gửi mã OTP quên mật khẩu

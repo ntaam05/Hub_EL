@@ -954,12 +954,12 @@ export default function SocialChatPage() {
                  </div>
               )}
 
-              <form onSubmit={handleSendMessage} className="flex items-center gap-1.5 bg-[var(--ux-surface-2)] border border-[var(--ux-line)] focus-within:border-[var(--ux-accent)] p-1.5 rounded-xl transition-colors relative">
+              <form onSubmit={handleSendMessage} className="flex items-center gap-1.5 bg-[var(--ux-surface-2)] border border-[var(--ux-line)] focus-within:border-[var(--ux-line-2)] p-1.5 rounded-xl transition-colors relative">
                 <input type="file" accept="image/*" ref={imageInputRef} onChange={handleImageUpload} className="hidden" />
                 <input type="file" accept="image/*" ref={groupAvatarInputRef} onChange={handleGroupAvatarUpload} className="hidden" />
                 <button type="button" onClick={() => imageInputRef.current?.click()} disabled={isSending} className="p-2 text-[var(--ux-ink-3)] hover:text-[var(--ux-accent)] hover:bg-[var(--ux-surface)] rounded-lg transition-colors disabled:opacity-50" title="Gửi ảnh">{isSending ? <Loader2 className="w-4 h-4 animate-spin"/> : <ImageIcon className="w-4 h-4" strokeWidth={1.75} />}</button>
                 <button type="button" onClick={() => { if (ownedCards.length === 0) { setIsLoadingCards(true); getOwnedWikiCardsAction(currentUserId).then(res => { if (res.success) setOwnedCards(res.data || []); setIsLoadingCards(false); setShowWikiModal(true); }); } else setShowWikiModal(true); }} className="p-2 text-[var(--ux-ink-3)] hover:text-[var(--ux-accent)] hover:bg-[var(--ux-surface)] rounded-lg transition-colors" title="Tặng thẻ Wiki"><Sparkles className="w-4 h-4" strokeWidth={1.75} /></button>
-                <input autoFocus type="text" value={messageInput} onChange={(e) => setMessageInput(e.target.value)} placeholder="Nhập tin nhắn" className="flex-1 bg-transparent outline-none text-sm px-2 text-[var(--ux-ink)] placeholder:text-[var(--ux-ink-3)]" />
+                <input autoFocus type="text" value={messageInput} onChange={(e) => setMessageInput(e.target.value)} placeholder="Nhập tin nhắn" className="flex-1 bg-transparent outline-none focus:outline-none focus-visible:!outline-none focus:ring-0 text-sm px-2 text-[var(--ux-ink)] placeholder:text-[var(--ux-ink-3)]" />
                 <button type="submit" disabled={!messageInput.trim() || isSending} className="p-2 bg-[var(--ux-accent)] text-white hover:bg-[var(--ux-accent-2)] disabled:opacity-40 rounded-lg transition-colors"><Send className="w-4 h-4" strokeWidth={1.75} /></button>
               </form>
             </div>

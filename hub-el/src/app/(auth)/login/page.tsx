@@ -3,8 +3,15 @@
 import { useEffect, useId, useRef, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { signIn, useSession } from "next-auth/react";
+import { signIn, signOut, useSession } from "next-auth/react";
 import { ArrowLeft } from "lucide-react";
+import {
+  clearActiveTabSession,
+  getRememberedEmail,
+  isRememberMeEnabled,
+  saveRememberMePreference,
+  shouldAutoRestoreSession,
+} from "@/lib/remember-me";
 import "./lucian-login.css";
 
 type SocialProvider = "google" | "github";
@@ -17,7 +24,7 @@ export default function SignInPage() {
 
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
-  const [rememberMe, setRememberMe] = useState(true);
+  const [rememberMe, setRememberMe] = useState(false);
   const [showPassword, setShowPassword] = useState(false);
   const [capsLockOn, setCapsLockOn] = useState(false);
 
@@ -28,19 +35,29 @@ export default function SignInPage() {
   const [pwBad, setPwBad] = useState(false);
   const [shaking, setShaking] = useState(false);
 
-  // Nếu đã đăng nhập sẵn thì vào thẳng Dashboard
+  // Chỉ vào thẳng Dashboard nếu đã chọn "Ghi nhớ tôi" hoặc đang trong phiên tab hiện tại
   useEffect(() => {
     if (status === "authenticated") {
-      router.replace("/dashboard");
+      if (shouldAutoRestoreSession()) {
+        router.replace("/dashboard");
+      } else {
+        clearActiveTabSession();
+        signOut({ redirect: false });
+      }
     }
   }, [status, router]);
 
   // Tự động load Email nếu trước đó đã chọn "Ghi nhớ tôi"
   useEffect(() => {
-    const savedEmail = localStorage.getItem("hubel_remembered_email");
-    if (savedEmail) {
-      setEmail(savedEmail);
+    const remembered = isRememberMeEnabled();
+    const savedEmail = getRememberedEmail();
+    if (remembered) {
       setRememberMe(true);
+      if (savedEmail) {
+        setEmail(savedEmail);
+      }
+    } else {
+      setRememberMe(false);
     }
   }, []);
 
@@ -82,12 +99,8 @@ export default function SignInPage() {
     setEmailBad(false);
     setPwBad(false);
 
-    // Xử lý lưu/xóa Email vào LocalStorage
-    if (rememberMe) {
-      localStorage.setItem("hubel_remembered_email", trimmedEmail);
-    } else {
-      localStorage.removeItem("hubel_remembered_email");
-    }
+    // Lưu trạng thái "Ghi nhớ tôi" & đánh dấu phiên tab hiện tại
+    saveRememberMePreference(rememberMe, trimmedEmail);
 
     try {
       const res = await signIn("credentials", {
@@ -133,6 +146,7 @@ export default function SignInPage() {
     setEmailBad(false);
     setPwBad(false);
     setSocialLoading(provider);
+    saveRememberMePreference(rememberMe);
     try {
       await signIn(provider, { callbackUrl: "/dashboard" });
     } catch {

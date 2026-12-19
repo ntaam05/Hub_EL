@@ -7,7 +7,14 @@ import '../../data/models/quiz_history_model.dart';
 import 'quiz_review_screen.dart';
 
 class PracticeScreen extends StatefulWidget {
-  const PracticeScreen({super.key});
+  final String? highlightTitle;
+  final bool showAppBar;
+
+  const PracticeScreen({
+    super.key,
+    this.highlightTitle,
+    this.showAppBar = false,
+  });
 
   @override
   State<PracticeScreen> createState() => _PracticeScreenState();
@@ -82,12 +89,37 @@ class _PracticeScreenState extends State<PracticeScreen> {
     return grouped;
   }
 
+  bool _isHighlightMatch(QuizHistoryModel item) {
+    final target = widget.highlightTitle?.trim().toLowerCase();
+    if (target == null || target.isEmpty) return false;
+    final title = (item.videoTitle ?? '').trim().toLowerCase();
+    if (title.isEmpty) return false;
+    return title == target || title.contains(target) || target.contains(title);
+  }
+
   @override
   Widget build(BuildContext context) {
     final isDark = Theme.of(context).brightness == Brightness.dark;
+    final highlighted = widget.highlightTitle != null
+        ? _history.where(_isHighlightMatch).toList()
+        : const <QuizHistoryModel>[];
 
     return Scaffold(
       backgroundColor: isDark ? AppColors.darkBackground : const Color(0xFFF8FAFC),
+      appBar: widget.showAppBar
+          ? AppBar(
+              title: const Text(
+                'Góc Luyện Tập',
+                style: TextStyle(fontSize: 17, fontWeight: FontWeight.w800),
+              ),
+              backgroundColor: isDark ? AppColors.darkSurface : Colors.white,
+              elevation: 0,
+              leading: IconButton(
+                icon: const Icon(LucideIcons.arrowLeft, size: 20),
+                onPressed: () => Navigator.of(context).pop(),
+              ),
+            )
+          : null,
       body: RefreshIndicator(
         onRefresh: _loadHistory,
         child: CustomScrollView(
@@ -206,8 +238,66 @@ class _PracticeScreenState extends State<PracticeScreen> {
                   ),
                 ),
               )
-            else
+            else ...[
+              if (highlighted.isNotEmpty)
+                SliverToBoxAdapter(
+                  child: Container(
+                    margin: const EdgeInsets.fromLTRB(16, 8, 16, 4),
+                    padding: const EdgeInsets.all(14),
+                    decoration: BoxDecoration(
+                      color: AppColors.error.withValues(alpha: isDark ? 0.12 : 0.06),
+                      borderRadius: BorderRadius.circular(20),
+                      border: Border.all(
+                        color: AppColors.error.withValues(alpha: 0.5),
+                        width: 1.5,
+                      ),
+                    ),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Row(
+                          children: [
+                            Container(
+                              padding: const EdgeInsets.all(6),
+                              decoration: BoxDecoration(
+                                color: AppColors.error.withValues(alpha: 0.16),
+                                borderRadius: BorderRadius.circular(8),
+                              ),
+                              child: const Icon(LucideIcons.target, color: AppColors.error, size: 16),
+                            ),
+                            const SizedBox(width: 8),
+                            Expanded(
+                              child: Column(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: [
+                                  Text(
+                                    'Bài tập cần cải thiện',
+                                    style: TextStyle(
+                                      fontSize: 14,
+                                      fontWeight: FontWeight.w900,
+                                      color: isDark ? Colors.white : const Color(0xFF0F172A),
+                                    ),
+                                  ),
+                                  Text(
+                                    'Nhấn vào bài bên dưới để làm lại ngay',
+                                    style: TextStyle(
+                                      fontSize: 11.5,
+                                      color: isDark ? AppColors.darkTextSecondary : AppColors.lightTextSecondary,
+                                    ),
+                                  ),
+                                ],
+                              ),
+                            ),
+                          ],
+                        ),
+                        const SizedBox(height: 10),
+                        ...highlighted.map((a) => _buildAttemptCard(a, isDark)),
+                      ],
+                    ),
+                  ),
+                ),
               _buildGroupedList(isDark),
+            ],
 
             const SliverToBoxAdapter(child: SizedBox(height: 96)),
           ],

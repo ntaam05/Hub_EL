@@ -1,14 +1,17 @@
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 
-/// Lưu trữ bảo mật cho email "Ghi nhớ tôi" (tuyệt đối không lưu mật khẩu).
+/// Lưu trữ bảo mật cho email và trạng thái "Ghi nhớ tôi" (tuyệt đối không lưu mật khẩu).
 abstract class IRememberMeStorage {
   Future<void> saveRememberedEmail(String email);
   Future<String?> getRememberedEmail();
   Future<void> clearRememberedEmail();
+  Future<void> setRememberMeEnabled(bool enabled);
+  Future<bool> isRememberMeEnabled();
 }
 
 class RememberMeStorageService implements IRememberMeStorage {
   static const String _rememberedEmailKey = 'hubel_remembered_email';
+  static const String _rememberMeEnabledKey = 'hubel_remember_me_enabled';
 
   final FlutterSecureStorage _storage;
 
@@ -47,6 +50,28 @@ class RememberMeStorageService implements IRememberMeStorage {
       await _storage.delete(key: _rememberedEmailKey);
     } catch (_) {
       // Bỏ qua lỗi platform channel trong môi trường test không mock plugin
+    }
+  }
+
+  @override
+  Future<void> setRememberMeEnabled(bool enabled) async {
+    try {
+      await _storage.write(
+        key: _rememberMeEnabledKey,
+        value: enabled ? 'true' : 'false',
+      );
+    } catch (_) {
+      // Bỏ qua lỗi platform channel trong môi trường test không mock plugin
+    }
+  }
+
+  @override
+  Future<bool> isRememberMeEnabled() async {
+    try {
+      final value = await _storage.read(key: _rememberMeEnabledKey);
+      return value == 'true';
+    } catch (_) {
+      return false;
     }
   }
 }

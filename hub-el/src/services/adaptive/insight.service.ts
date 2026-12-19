@@ -4,9 +4,9 @@ import { MASTERY_STATUS } from "@/lib/adaptive";
 
 export const INSIGHT_COOLDOWN_MS = 10 * 60 * 1000;
 const AI_TIMEOUT_MS = 20000;
-const MAX_TOPICS_IN_PROMPT = 12;
-const MAX_TEXT = 320;
-const MAX_ITEMS = 3;
+const MAX_TOPICS_IN_PROMPT = 40;
+const MAX_TEXT = 360;
+const MAX_ITEMS = 4;
 const DEFAULT_API_URL = "https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent";
 
 export interface InsightContent {
@@ -26,21 +26,30 @@ export interface InsightBasisTopic {
   score: number;
   attempts: number;
   correctRate: number;
+  recent?: boolean;
 }
 
 export async function buildInsightBasis(userId: string): Promise<InsightBasisTopic[]> {
+  // Lấy toàn bộ chủ đề/video mà học viên đã làm quiz (tối đa 40 mục), sắp theo độ ưu tiên cần ôn
   const rows = await prisma.userTopicMastery.findMany({
-    where: { userId, status: { not: MASTERY_STATUS.NEW } },
-    orderBy: [{ masteryScore: "asc" }, { topicId: "asc" }],
+    where: { userId, attemptsCount: { gt: 0 } },
+    orderBy: [{ masteryScore: "asc" }, { lastPracticedAt: "desc" }],
+    take: MAX_TOPICS_IN_PROMPT,
     include: { topic: { select: { name: true } } },
   });
-  const ordered = rows.length > MAX_TOPICS_IN_PROMPT ? [...rows.slice(0, MAX_TOPICS_IN_PROMPT - 4), ...rows.slice(-4)] : rows;
-  return ordered.map((r) => ({
+
+  const mostRecent = [...rows]
+    .sort((a, b) => (b.lastPracticedAt?.getTime() ?? 0) - (a.lastPracticedAt?.getTime() ?? 0))
+    .slice(0, 3);
+  const recentIds = new Set(mostRecent.map((r) => r.topicId));
+
+  return rows.map((r) => ({
     name: r.topic.name,
     status: r.status,
     score: Math.round(r.masteryScore),
     attempts: r.attemptsCount,
     correctRate: r.attemptsCount ? Math.round((r.correctCount / r.attemptsCount) * 100) : 0,
+    ...(recentIds.has(r.topicId) ? { recent: true } : {}),
   }));
 }
 
@@ -49,20 +58,18 @@ export function hashBasis(basis: InsightBasisTopic[]): string {
 }
 
 export function buildInsightPrompt(basis: InsightBasisTopic[]): string {
-  return `Bạn là cố vấn học tập thân thiện của nền tảng học trực tuyến Hub-EL. Dựa trên dữ liệu mức thành thạo theo chủ đề của một học viên, hãy viết nhận xét ngắn gọn bằng tiếng Việt.
+  return `Bạn là cố vấn học tập thân thiện của nền tảng học trực tuyến Hub-EL. Dựa trên TOÀN BỘ danh sách các bài học/video quiz mà học viên đã làm, hãy nhận xét chi tiết bằng tiếng Việt.
 
-Ý nghĩa các trường: "name" = tên chủ đề; "status" = trạng thái (MASTERED = nắm vững, điểm >= 80; LEARNING = đang học; WEAK = cần cải thiện, điểm < 60); "score" = điểm thành thạo thang 0-100; "attempts" = tổng số câu hỏi đã trả lời về chủ đề (không phải số buổi học); "correctRate" = tỉ lệ trả lời đúng (%).
+Ý nghĩa các trường: "name" = tên bài học/video; "status" = trạng thái (MASTERED = nắm vững >= 80%; LEARNING = đang học 60-79%; WEAK = cần cải thiện < 60%; NEW = mới làm ít câu); "score" = tỉ lệ thành thạo hiện tại (%); "attempts" = tổng số câu hỏi đã làm; "correctRate" = tỉ lệ đúng tích lũy (%); "recent": true = bài quiz học viên vừa làm gần nhất.
 
-Dữ liệu (JSON): ${JSON.stringify(basis)}
+Dữ liệu toàn bộ quiz đã làm (JSON): ${JSON.stringify(basis)}
 
 Yêu cầu:
-- Chỉ nhắc tới các chủ đề có trong dữ liệu, không bịa thêm chủ đề hay số liệu.
-- Dữ liệu không có mốc thời gian: không dùng các cụm như "tuần qua", "hôm nay", "gần đây".
-- Giọng văn tích cực, cụ thể, xưng "bạn".
-- "summary": 2-3 câu tổng quan.
-- "strengths": tối đa 3 ý về điểm mạnh (có thể rỗng).
-- "focus": tối đa 3 chủ đề cần tập trung, mỗi mục gồm "topic" (đúng tên trong dữ liệu) và "advice" (1-2 câu gợi ý cách học).
-- "nextSteps": tối đa 3 bước hành động cụ thể cho tuần này.
+- Chỉ nhắc tới các bài học/chủ đề có trong dữ liệu, dùng ĐÚNG NGUYÊN VĂN tên trong trường "name".
+- "summary": 2-3 câu đánh giá tổng thể học viên đang làm như thế nào trên toàn bộ các bài quiz đã làm, chỉ rõ phần nào cần ưu tiên ôn tập trước nhất.
+- "strengths": tối đa 3 điểm mạnh (các bài đạt điểm cao >= 80%).
+- "focus": tối đa 4 bài học/chủ đề CẦN TẬP TRUNG ÔN TẬP THEO THỨ TỰ ƯU TIÊN TỪ CAO ĐẾN THẤP (ưu tiên bài có score < 60% trước, sau đó tới bài 60-79%). Mỗi mục gồm "topic" (ĐÚNG NGUYÊN VĂN "name") và "advice" (hướng dẫn ôn tập cụ thể: cần xem lại phần nào, làm lại câu sai ra sao).
+- "nextSteps": tối đa 4 bước hướng dẫn ôn tập cụ thể theo thứ tự ưu tiên để cải thiện ngay.
 
 Chỉ trả về JSON đúng cấu trúc:
 {"summary": "...", "strengths": ["..."], "focus": [{"topic": "...", "advice": "..."}], "nextSteps": ["..."]}`;
@@ -97,7 +104,7 @@ export function sanitizeInsight(raw: unknown, basis: InsightBasisTopic[]): Insig
 }
 
 export function buildRuleInsight(basis: InsightBasisTopic[]): InsightContent {
-  const weak = basis.filter((b) => b.status === MASTERY_STATUS.WEAK).sort((a, b) => a.score - b.score);
+  const weak = basis.filter((b) => b.status === MASTERY_STATUS.WEAK || (b.status === MASTERY_STATUS.NEW && (b.score < 50 || (b.correctRate < 100 && b.score < 60)))).sort((a, b) => a.score - b.score);
   const learning = basis.filter((b) => b.status === MASTERY_STATUS.LEARNING).sort((a, b) => a.score - b.score);
   const mastered = basis.filter((b) => b.status === MASTERY_STATUS.MASTERED).sort((a, b) => b.score - a.score);
   const parts = [`Bạn đã có dữ liệu đánh giá cho ${basis.length} chủ đề.`];
@@ -107,13 +114,13 @@ export function buildRuleInsight(basis: InsightBasisTopic[]): InsightContent {
   const focusSource = [...weak, ...learning].slice(0, MAX_ITEMS);
   return {
     summary: parts.join(" "),
-    strengths: mastered.slice(0, MAX_ITEMS).map((m) => `${m.name}: ${m.score}/100, tỉ lệ đúng ${m.correctRate}%.`),
+    strengths: mastered.slice(0, MAX_ITEMS).map((m) => `${m.name}: ${m.score}% (${m.attempts} câu).`),
     focus: focusSource.map((f) => ({
       topic: f.name,
       advice:
-        f.status === MASTERY_STATUS.WEAK
-          ? `Điểm ${f.score}/100. Xem lại video gợi ý rồi làm bài "Luyện điểm yếu" cho chủ đề này.`
-          : `Điểm ${f.score}/100. Luyện thêm vài câu để vượt ngưỡng 80.`,
+        f.status === MASTERY_STATUS.WEAK || f.score < 60
+          ? `Tỉ lệ thành thạo ${f.score}%. Xem lại video gợi ý rồi làm bài "Luyện điểm yếu" cho chủ đề này.`
+          : `Tỉ lệ thành thạo ${f.score}%. Luyện thêm vài câu để vượt ngưỡng 80%.`,
     })),
     nextSteps: [
       focusSource.length ? `Làm một bài luyện 10 câu cho "${focusSource[0].name}".` : "Học thêm một video mới và làm quiz.",

@@ -133,6 +133,19 @@ abstract class ApiEndpoints {
   static const String settingsInterests = '/api/v1/settings/interests';
   static const String feedback = '/api/v1/feedback';
 
+  // ==========================================
+  // 10. ADAPTIVE LEARNING (AI INSIGHTS & PRACTICE)
+  // ==========================================
+  static const String adaptiveOverview = '/api/v1/adaptive/overview';
+  static const String adaptiveTopics = '/api/v1/adaptive/topics';
+  static String adaptiveTopicHistory(int topicId) => '/api/v1/adaptive/topics/$topicId/history';
+  static const String adaptiveRecommendations = '/api/v1/adaptive/recommendations';
+  static const String adaptiveExternalRecommendations = '/api/v1/adaptive/recommendations/external';
+  static const String adaptiveInsight = '/api/v1/adaptive/insight';
+  static const String adaptivePractice = '/api/v1/adaptive/practice';
+  static const String adaptivePracticeSubmit = '/api/v1/adaptive/practice/submit';
+  static const String adaptiveReviewSubmit = '/api/v1/adaptive/review';
+
   // Legacy mappings for backward compatibility
   static const String updateProfile = '/api/v1/settings/profile';
   static const String updateSecurity = '/api/v1/settings/security';

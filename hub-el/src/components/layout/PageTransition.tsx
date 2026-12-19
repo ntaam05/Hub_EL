@@ -15,7 +15,7 @@ export function PageTransition({ children }: { children: React.ReactNode }) {
   }, [pathname]);
 
   return (
-    <div key={pathname} ref={wrapperRef} className="page-tab-enter min-h-full w-full">
+    <div key={pathname} ref={wrapperRef} className="page-tab-enter h-full w-full">
       {children}
     </div>
   );

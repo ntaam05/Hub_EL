@@ -77,9 +77,11 @@ const categories = [
 function SpotlightQuizCard({
   attempt,
   onClick,
+  highlighted = false,
 }: {
   attempt: any;
   onClick: () => void;
+  highlighted?: boolean;
 }) {
   const cardRef = useRef<HTMLDivElement>(null);
 
@@ -136,7 +138,11 @@ function SpotlightQuizCard({
       }}
       onPointerMove={handlePointerMove}
       onPointerLeave={handlePointerLeave}
-      className="ux u050-card dash-card group flex flex-row md:flex-col p-3 gap-3 text-left"
+      className={`ux u050-card dash-card group flex flex-row md:flex-col p-3 gap-3 text-left transition-all ${
+        highlighted
+          ? "!border-rose-500 ring-2 ring-rose-500/40 shadow-[0_0_28px_rgba(244,63,94,0.28)]"
+          : ""
+      }`}
     >
       <span className="u050-glare" aria-hidden="true" />
 
@@ -149,6 +155,11 @@ function SpotlightQuizCard({
           className="w-full h-full object-cover"
           alt={attempt.video?.title || "Quiz thumbnail"}
         />
+        {highlighted && (
+          <span className="absolute top-2 left-2 inline-flex items-center gap-1 px-2 py-0.5 bg-rose-600 rounded-md text-[10.5px] font-bold text-white shadow-sm">
+            <Target className="w-3 h-3" /> Cần cải thiện
+          </span>
+        )}
         <span className="absolute top-2 right-2 px-2 py-0.5 bg-black/70 rounded-md text-[10.5px] font-medium text-white tabular-nums border border-white/10">
           {date}
         </span>
@@ -196,6 +207,14 @@ export default function HistoryQuizzPage() {
   const [history, setHistory] = useState<any[]>([]);
   const [loading, setLoading] = useState(true);
   const [selectedTopic, setSelectedTopic] = useState<string>("Tất cả");
+  const [improveTitle, setImproveTitle] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (typeof window !== "undefined") {
+      const q = new URLSearchParams(window.location.search).get("improve");
+      if (q && q.trim()) setImproveTitle(q.trim());
+    }
+  }, []);
 
   useEffect(() => {
     if (session?.user?.id) {
@@ -310,6 +329,16 @@ export default function HistoryQuizzPage() {
         )
       : 0;
 
+  const isImproveMatch = (attempt: any) => {
+    if (!improveTitle) return false;
+    const title = String(attempt.video?.title || "").trim().toLowerCase();
+    const target = improveTitle.trim().toLowerCase();
+    if (!title || !target) return false;
+    return title === target || title.includes(target) || target.includes(title);
+  };
+
+  const highlightedAttempts = improveTitle ? history.filter(isImproveMatch) : [];
+
   return (
     <div className="ux dash-bg-gradient relative min-h-full w-full overflow-x-hidden">
       {/* Hiệu ứng sao băng chạy nền */}
@@ -375,6 +404,50 @@ export default function HistoryQuizzPage() {
             />
           </div>
         </section>
+
+        {/* NỔI BẬT PHẦN CẦN CẢI THIỆN (khi đi từ nút Cải thiện bên Phân tích học tập) */}
+        {improveTitle && (
+          <section className="dash-card ux-reveal rounded-2xl p-4 sm:p-5 border !border-rose-500/45 bg-rose-500/5 space-y-3.5">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex items-center gap-2.5">
+                <div className="w-8 h-8 rounded-lg bg-rose-500/15 text-rose-500 flex items-center justify-center shrink-0">
+                  <Target className="w-4 h-4" />
+                </div>
+                <div>
+                  <h2 className="text-sm font-bold text-[var(--ux-ink)]">
+                    Bài tập cần cải thiện
+                  </h2>
+                  <p className="text-xs text-[var(--ux-ink-2)]">
+                    Nhấn vào bài bên dưới để làm lại và cập nhật lại đánh giá thành thạo
+                  </p>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => setImproveTitle(null)}
+                className="text-xs font-semibold text-[var(--ux-ink-3)] hover:text-[var(--ux-ink)]"
+              >
+                Ẩn nổi bật
+              </button>
+            </div>
+            {highlightedAttempts.length > 0 ? (
+              <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 2xl:grid-cols-5 gap-4">
+                {highlightedAttempts.map((attempt: any) => (
+                  <SpotlightQuizCard
+                    key={`hl-${attempt.id}`}
+                    attempt={attempt}
+                    highlighted
+                    onClick={() => handleRetakeQuiz(attempt)}
+                  />
+                ))}
+              </div>
+            ) : (
+              <p className="text-xs text-[var(--ux-ink-2)]">
+                Đang tìm bài tập cho chủ đề &ldquo;{improveTitle}&rdquo; trong danh sách bên dưới.
+              </p>
+            )}
+          </section>
+        )}
 
         {/* BỘ LỌC CHỦ ĐỀ */}
         {topics.length > 1 && (
@@ -461,6 +534,7 @@ export default function HistoryQuizzPage() {
                     >
                       <SpotlightQuizCard
                         attempt={attempt}
+                        highlighted={isImproveMatch(attempt)}
                         onClick={() => handleRetakeQuiz(attempt)}
                       />
                     </div>

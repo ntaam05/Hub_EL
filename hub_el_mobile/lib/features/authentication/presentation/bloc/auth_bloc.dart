@@ -2,6 +2,7 @@ import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:google_sign_in/google_sign_in.dart';
 import '../../../../core/constants/app_environment.dart';
 import '../../../../core/storage/remember_me_storage_service.dart';
+import '../../../../core/storage/token_storage_service.dart';
 import '../../domain/usecases/check_auth_status_usecase.dart';
 import '../../domain/usecases/forgot_password_usecase.dart';
 import '../../domain/usecases/google_sign_in_usecase.dart';
@@ -60,6 +61,17 @@ class AuthBloc extends Bloc<AuthEvent, AuthState> {
     Emitter<AuthState> emit,
   ) async {
     emit(const AuthLoading(message: 'Đang kiểm tra phiên đăng nhập...'));
+
+    // Chỉ tự động vào thẳng app nếu người dùng đã tích "Ghi nhớ tôi"
+    final rememberMe = await rememberMeStorage.isRememberMeEnabled();
+    if (!rememberMe) {
+      try {
+        await logoutUseCase();
+      } catch (_) {}
+      emit(const Unauthenticated());
+      return;
+    }
+
     final result = await checkAuthStatusUseCase();
 
     result.fold(
@@ -98,6 +110,8 @@ class AuthBloc extends Bloc<AuthEvent, AuthState> {
     Emitter<AuthState> emit,
   ) async {
     final trimmedEmail = event.email.trim();
+    TokenStorageService.persistTokens = event.rememberMe;
+    await rememberMeStorage.setRememberMeEnabled(event.rememberMe);
     if (!event.rememberMe) {
       await rememberMeStorage.clearRememberedEmail();
     }
@@ -113,8 +127,11 @@ class AuthBloc extends Bloc<AuthEvent, AuthState> {
         if (user.isBanned) {
           emit(const AuthBanned(reason: 'Tài khoản của bạn đã bị khóa!'));
         } else {
+          await rememberMeStorage.setRememberMeEnabled(event.rememberMe);
           if (event.rememberMe) {
             await rememberMeStorage.saveRememberedEmail(trimmedEmail);
+          } else {
+            await rememberMeStorage.clearRememberedEmail();
           }
           emit(Authenticated(user: user));
         }
@@ -192,11 +209,21 @@ class AuthBloc extends Bloc<AuthEvent, AuthState> {
         return;
       }
 
+      TokenStorageService.persistTokens = event.rememberMe;
+      await rememberMeStorage.setRememberMeEnabled(event.rememberMe);
       final result = await googleSignInUseCase(idToken: idToken);
 
-      result.fold(
-        onSuccess: (user, _) => emit(Authenticated(user: user)),
-        onFailure: (failure) {
+      await result.fold(
+        onSuccess: (user, _) async {
+          await rememberMeStorage.setRememberMeEnabled(event.rememberMe);
+          if (event.rememberMe) {
+            await rememberMeStorage.saveRememberedEmail(user.email);
+          } else {
+            await rememberMeStorage.clearRememberedEmail();
+          }
+          emit(Authenticated(user: user));
+        },
+        onFailure: (failure) async {
           if (failure.code == 'USER_BANNED') {
             emit(AuthBanned(reason: failure.message));
           } else {
@@ -261,6 +288,8 @@ class AuthBloc extends Bloc<AuthEvent, AuthState> {
     Emitter<AuthState> emit,
   ) async {
     emit(const AuthLoading(message: 'Đang đăng xuất...'));
+    TokenStorageService.persistTokens = false;
+    await rememberMeStorage.setRememberMeEnabled(false);
     await logoutUseCase();
     try {
       await googleSignIn.signOut();
