@@ -1,26 +1,30 @@
 "use client";
 
-import { useEffect, useState } from "react";
-import { io } from "socket.io-client";
-
-const socket = io("http://localhost:3001");
+import { useEffect, useRef, useState } from "react";
+import { io, type Socket } from "socket.io-client";
 
 export default function Chat() {
   const [message, setMessage] = useState("");
   const [messages, setMessages] = useState<string[]>([]);
+  const socketRef = useRef<Socket | null>(null);
 
   useEffect(() => {
-    socket.on("receive_message", (data) => {
+    const socket = io();
+    socketRef.current = socket;
+
+    socket.on("receive_message", (data: string) => {
       setMessages((prev) => [...prev, data]);
     });
 
     return () => {
       socket.off("receive_message");
+      socket.disconnect();
+      socketRef.current = null;
     };
   }, []);
 
   const sendMessage = () => {
-    socket.emit("send_message", message);
+    socketRef.current?.emit("send_message", message);
     setMessage("");
   };
 

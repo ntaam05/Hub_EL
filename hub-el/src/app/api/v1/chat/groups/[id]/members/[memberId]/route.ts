@@ -1,12 +1,12 @@
 import { NextResponse } from "next/server";
-import { authenticateApiRequest } from "@/lib/api-auth";
+import { authenticateActiveApiRequest } from "@/lib/api-auth";
 import { removeMemberFromGroupService } from "@/services/chat.service";
 
 export async function DELETE(
   req: Request,
   { params }: { params: Promise<{ id: string; memberId: string }> }
 ) {
-  const auth = authenticateApiRequest(req);
+  const auth = await authenticateActiveApiRequest(req);
   if (auth.errorResponse) return auth.errorResponse;
 
   const { id, memberId } = await params;

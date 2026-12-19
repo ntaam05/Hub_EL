@@ -1,12 +1,24 @@
 import { prisma } from "@/lib/prisma";
+import { resolveDisplayAvatar } from "@/lib/avatar";
+import { isSafeChatImageUrl, validateImageDataUrl } from "@/lib/chat-upload";
+import {
+  assertValidStorageKey,
+  buildChatAttachmentPath,
+  decorateAttachmentUrlForUser,
+  getObjectStorageProvider,
+  validateChatImageBuffer,
+} from "@/lib/storage";
+import { updateTaskProgressService } from "@/services/video-actions.service";
 
 export interface ServiceResult<T = any> {
   success: boolean;
   data?: T;
   message?: string;
   error?: string;
+  code?: string;
   statusCode?: number;
   stardust?: number;
+  leaveMessage?: any;
 }
 
 export interface ConversationDTO {
@@ -101,7 +113,7 @@ export async function getConversationsService(userId: string): Promise<ServiceRe
       conversations.push({
         id: partner.id,
         name: partner.name || "Người dùng",
-        avatar: partner.avatar || partner.image || "https://i.pravatar.cc/150",
+        avatar: resolveDisplayAvatar(partner) || "https://i.pravatar.cc/150",
         isGroup: false,
         isOnline: partner.isActive && !isBlockedByMe && !isBlockedByThem,
         isBlockedByMe,
@@ -243,7 +255,16 @@ export async function getChatHistoryService(
           },
         },
       });
-      return { success: true, data: messages };
+      return {
+        success: true,
+        data: messages.map((msg) => ({
+          ...msg,
+          fileUrl:
+            msg.messageType === "IMAGE"
+              ? decorateAttachmentUrlForUser(msg.fileUrl, currentUserId)
+              : msg.fileUrl,
+        })),
+      };
     }
 
     // Phân trang chuẩn Cursor: Lấy các tin nhắn mới nhất trước cursor theo thứ tự giảm dần rồi đảo ngược
@@ -263,7 +284,15 @@ export async function getChatHistoryService(
       },
     });
 
-    return { success: true, data: messages.reverse() };
+    const ordered = messages.reverse().map((msg) => ({
+      ...msg,
+      fileUrl:
+        msg.messageType === "IMAGE"
+          ? decorateAttachmentUrlForUser(msg.fileUrl, currentUserId)
+          : msg.fileUrl,
+    }));
+
+    return { success: true, data: ordered };
   } catch (error: any) {
     console.error("LỖI LẤY LỊCH SỬ CHAT:", error);
     return { success: false, error: error.message, statusCode: 500 };
@@ -285,6 +314,15 @@ export async function sendMessageService(
   try {
     if (!content.trim() && !fileUrl) {
       return { success: false, error: "Nội dung tin nhắn không được để trống", statusCode: 400 };
+    }
+
+    if (messageType === "IMAGE" && !isSafeChatImageUrl(fileUrl)) {
+      return {
+        success: false,
+        error: "Ảnh đính kèm không hợp lệ hoặc vượt quá giới hạn cho phép",
+        code: "INVALID_IMAGE",
+        statusCode: 400,
+      };
     }
 
     if (!receiverId && !groupId) {
@@ -326,6 +364,49 @@ export async function sendMessageService(
       }
     }
 
+    let safeFileUrl = fileUrl;
+
+    if (messageType === "WIKI_CARD" && isGiftCard) {
+      let parsedCard: { id?: unknown } | null = null;
+      try {
+        parsedCard = JSON.parse(fileUrl || "{}");
+      } catch {
+        parsedCard = null;
+      }
+      const cardId = Number(parsedCard?.id);
+      if (!Number.isInteger(cardId) || cardId <= 0) {
+        return {
+          success: false,
+          error: "Dữ liệu thẻ quà tặng không hợp lệ",
+          statusCode: 400,
+        };
+      }
+
+      const senderInv = await prisma.userInventory.findUnique({
+        where: { userId_cardId: { userId: senderId, cardId } },
+        include: {
+          card: {
+            select: { id: true, title: true, rarity: true, imageUrl: true },
+          },
+        },
+      });
+      if (!senderInv || !senderInv.card) {
+        return {
+          success: false,
+          error: "Bạn không sở hữu thẻ Wiki này để tặng",
+          statusCode: 403,
+        };
+      }
+
+      safeFileUrl = JSON.stringify({
+        id: senderInv.card.id,
+        title: senderInv.card.title,
+        rarity: senderInv.card.rarity,
+        imageUrl: senderInv.card.imageUrl,
+        claimed: false,
+      });
+    }
+
     const newMessage = await prisma.chatMessage.create({
       data: {
         senderId,
@@ -333,7 +414,7 @@ export async function sendMessageService(
         groupId: groupId || null,
         content,
         messageType,
-        fileUrl,
+        fileUrl: safeFileUrl,
         isGiftCard,
         createdAt: new Date(),
       },
@@ -349,11 +430,349 @@ export async function sendMessageService(
       },
     });
 
+    if (!content.startsWith("[SYS:")) {
+      updateTaskProgressService(senderId, "MESSAGE_SEND", 1).catch(() => {});
+    }
+
     return { success: true, data: newMessage };
   } catch (error: any) {
     console.error("LỖI GỬI TIN NHẮN:", error);
     return { success: false, error: error.message, statusCode: 500 };
   }
+}
+
+export interface UploadChatImageInput {
+  receiverId?: unknown;
+  groupId?: unknown;
+  fileUrl?: unknown;
+  fileBuffer?: Buffer;
+  declaredMime?: string;
+  originalFilename?: string;
+}
+
+/**
+ * Validates and persists an uploaded chat image (either multipart binary or base64 raster data URL)
+ * into pluggable Object Storage (S3/R2/MinIO or Local FS fallback) — never storing binaries in SQL Server —
+ * and records only the canonical attachment URL in ChatMessage.fileUrl.
+ */
+export async function uploadChatImageService(
+  senderId: string,
+  input: UploadChatImageInput
+): Promise<ServiceResult> {
+  const imageValidation = Buffer.isBuffer(input.fileBuffer)
+    ? validateChatImageBuffer(input.fileBuffer, {
+        declaredMime: input.declaredMime,
+        originalFilename: input.originalFilename,
+      })
+    : validateImageDataUrl(input.fileUrl);
+
+  if (!imageValidation.ok) {
+    return {
+      success: false,
+      error: imageValidation.error,
+      code: imageValidation.code,
+      statusCode: imageValidation.status,
+    };
+  }
+
+  const normalizedReceiverId =
+    typeof input.receiverId === "string" && input.receiverId.trim() !== ""
+      ? input.receiverId.trim()
+      : null;
+
+  const hasGroupId =
+    input.groupId !== undefined &&
+    input.groupId !== null &&
+    String(input.groupId).trim() !== "";
+
+  let parsedGroupId: number | undefined;
+  if (hasGroupId) {
+    const num = Number(input.groupId);
+    if (!Number.isInteger(num) || num <= 0) {
+      return {
+        success: false,
+        error: "groupId không hợp lệ",
+        code: "INVALID_GROUP_ID",
+        statusCode: 400,
+      };
+    }
+    parsedGroupId = num;
+  }
+
+  if (normalizedReceiverId && parsedGroupId) {
+    return {
+      success: false,
+      error: "Không thể chỉ định đồng thời receiverId và groupId",
+      code: "AMBIGUOUS_TARGET",
+      statusCode: 400,
+    };
+  }
+
+  if (!normalizedReceiverId && !parsedGroupId) {
+    return {
+      success: false,
+      error: "Thiếu thông tin người nhận hoặc nhóm nhận",
+      code: "MISSING_TARGET",
+      statusCode: 400,
+    };
+  }
+
+  if (normalizedReceiverId) {
+    if (normalizedReceiverId === senderId) {
+      return {
+        success: false,
+        error: "Không thể gửi ảnh cho chính mình",
+        code: "INVALID_RECEIVER",
+        statusCode: 400,
+      };
+    }
+
+    const receiver = await prisma.user.findUnique({
+      where: { id: normalizedReceiverId },
+      select: { id: true },
+    });
+    if (!receiver) {
+      return {
+        success: false,
+        error: "Không tìm thấy người nhận",
+        code: "RECEIVER_NOT_FOUND",
+        statusCode: 404,
+      };
+    }
+
+    const blocked = await prisma.friendship.findFirst({
+      where: {
+        status: "BLOCKED",
+        OR: [
+          { userId1: senderId, userId2: normalizedReceiverId },
+          { userId1: normalizedReceiverId, userId2: senderId },
+        ],
+      },
+      select: { id: true },
+    });
+    if (blocked) {
+      return {
+        success: false,
+        error: "Không thể gửi ảnh do quan hệ đã bị chặn",
+        code: "FORBIDDEN",
+        statusCode: 403,
+      };
+    }
+  }
+
+  if (parsedGroupId) {
+    const group = await prisma.chatGroup.findUnique({
+      where: { id: parsedGroupId },
+      select: { id: true },
+    });
+    if (!group) {
+      return {
+        success: false,
+        error: "Không tìm thấy nhóm chat",
+        code: "GROUP_NOT_FOUND",
+        statusCode: 404,
+      };
+    }
+
+    const member = await prisma.groupMember.findUnique({
+      where: { groupId_userId: { groupId: parsedGroupId, userId: senderId } },
+      select: { id: true },
+    });
+    if (!member) {
+      return {
+        success: false,
+        error: "Bạn không phải thành viên của nhóm này",
+        code: "FORBIDDEN",
+        statusCode: 403,
+      };
+    }
+  }
+
+  const storage = getObjectStorageProvider();
+  const storageKey = imageValidation.storageKey;
+  const canonicalUrl = buildChatAttachmentPath(storageKey);
+
+  try {
+    await storage.putObject({
+      key: storageKey,
+      body: imageValidation.buffer,
+      contentType: imageValidation.mimeType,
+    });
+  } catch (storageErr: unknown) {
+    console.error("OBJECT STORAGE UPLOAD ERROR:", storageErr);
+    return {
+      success: false,
+      error: "Dịch vụ lưu trữ tệp tin hiện không khả dụng. Vui lòng thử lại sau.",
+      code: "STORAGE_UNAVAILABLE",
+      statusCode: 503,
+    };
+  }
+
+  let sendRes: ServiceResult;
+  try {
+    sendRes = await sendMessageService(
+      senderId,
+      parsedGroupId ? null : normalizedReceiverId,
+      "Đã gửi một ảnh đính kèm",
+      "IMAGE",
+      canonicalUrl,
+      false,
+      parsedGroupId
+    );
+  } catch (err) {
+    await storage.deleteObject(storageKey).catch(() => {});
+    throw err;
+  }
+
+  if (!sendRes.success) {
+    await storage.deleteObject(storageKey).catch(() => {});
+    return sendRes;
+  }
+
+  return {
+    ...sendRes,
+    data: {
+      ...sendRes.data,
+      storageKey,
+      canonicalFileUrl: canonicalUrl,
+      fileUrl: decorateAttachmentUrlForUser(canonicalUrl, senderId) || canonicalUrl,
+    },
+  };
+}
+
+/**
+ * Verifies whether `requesterId` is allowed to read a stored chat attachment
+ * (must be sender, receiver, or current member of the target group).
+ */
+export async function authorizeChatAttachmentAccess(
+  requesterId: string,
+  rawStorageKey: string
+): Promise<ServiceResult<{ id: number; senderId: string; receiverId: string | null; groupId: number | null; storageKey: string }>> {
+  const storageKey = assertValidStorageKey(rawStorageKey);
+  if (!storageKey) {
+    return {
+      success: false,
+      error: "Định danh tệp đính kèm không hợp lệ",
+      code: "INVALID_ATTACHMENT_KEY",
+      statusCode: 400,
+    };
+  }
+
+  const canonicalUrl = buildChatAttachmentPath(storageKey);
+  const message = await prisma.chatMessage.findFirst({
+    where: {
+      OR: [{ fileUrl: canonicalUrl }, { fileUrl: { startsWith: `${canonicalUrl}?` } }],
+    },
+    select: {
+      id: true,
+      senderId: true,
+      receiverId: true,
+      groupId: true,
+    },
+  });
+
+  if (!message) {
+    return {
+      success: false,
+      error: "Không tìm thấy tệp đính kèm",
+      code: "ATTACHMENT_NOT_FOUND",
+      statusCode: 404,
+    };
+  }
+
+  if (message.senderId === requesterId || message.receiverId === requesterId) {
+    return {
+      success: true,
+      data: { ...message, storageKey },
+    };
+  }
+
+  if (message.groupId != null) {
+    const member = await prisma.groupMember.findUnique({
+      where: {
+        groupId_userId: { groupId: message.groupId, userId: requesterId },
+      },
+      select: { id: true },
+    });
+    if (member) {
+      return {
+        success: true,
+        data: { ...message, storageKey },
+      };
+    }
+  }
+
+  return {
+    success: false,
+    error: "Bạn không có quyền truy cập tệp đính kèm này",
+    code: "FORBIDDEN",
+    statusCode: 403,
+  };
+}
+
+/**
+ * Deletes an attachment from Object Storage and clears the DB message attachment
+ * reference. Restricted to the original sender or an admin.
+ */
+export async function deleteChatAttachmentService(
+  requesterId: string,
+  rawStorageKey: string,
+  isAdmin = false
+): Promise<ServiceResult> {
+  const storageKey = assertValidStorageKey(rawStorageKey);
+  if (!storageKey) {
+    return {
+      success: false,
+      error: "Định danh tệp đính kèm không hợp lệ",
+      code: "INVALID_ATTACHMENT_KEY",
+      statusCode: 400,
+    };
+  }
+
+  const canonicalUrl = buildChatAttachmentPath(storageKey);
+  const message = await prisma.chatMessage.findFirst({
+    where: {
+      OR: [{ fileUrl: canonicalUrl }, { fileUrl: { startsWith: `${canonicalUrl}?` } }],
+    },
+    select: {
+      id: true,
+      senderId: true,
+    },
+  });
+
+  if (!message) {
+    return {
+      success: false,
+      error: "Không tìm thấy tệp đính kèm",
+      code: "ATTACHMENT_NOT_FOUND",
+      statusCode: 404,
+    };
+  }
+
+  if (message.senderId !== requesterId && !isAdmin) {
+    return {
+      success: false,
+      error: "Chỉ người gửi hoặc quản trị viên mới có thể xóa tệp đính kèm này",
+      code: "FORBIDDEN",
+      statusCode: 403,
+    };
+  }
+
+  const storage = getObjectStorageProvider();
+  await storage.deleteObject(storageKey);
+
+  await prisma.chatMessage.update({
+    where: { id: message.id },
+    data: {
+      fileUrl: null,
+      content: "[Hình ảnh đã bị xóa]",
+    },
+  });
+
+  return {
+    success: true,
+    message: "Đã xóa ảnh đính kèm",
+  };
 }
 
 /**
@@ -398,17 +817,34 @@ export async function claimWikiGiftService(
         return { success: false, error: "Dữ liệu thẻ bị lỗi.", statusCode: 400 };
       }
 
+      // Khóa nguyên tử chống mở hộp quà 2 lần song song (replay/double-tap)
+      const claimedFileUrl = JSON.stringify({ ...cardData, claimed: true });
+      const claimGuard = await tx.chatMessage.updateMany({
+        where: {
+          id: messageId,
+          receiverId: currentUserId,
+          isGiftCard: true,
+          fileUrl: msg.fileUrl,
+        },
+        data: {
+          fileUrl: claimedFileUrl,
+          content: "Bạn đã nhận một thẻ Wiki!",
+        },
+      });
+
+      if (claimGuard.count !== 1) {
+        return { success: false, error: "Hộp quà này đã được mở trước đó.", statusCode: 400 };
+      }
+
       // 1. Kiểm tra xem người gửi còn giữ thẻ này không
       const senderInventory = await tx.userInventory.findFirst({
         where: { userId: msg.senderId, cardId: cardId },
       });
 
       if (!senderInventory) {
-        cardData.claimed = true;
         await tx.chatMessage.update({
           where: { id: messageId },
           data: {
-            fileUrl: JSON.stringify(cardData),
             content: "Hộp quà đã hỏng do người gửi không còn sở hữu thẻ này.",
           },
         });
@@ -419,8 +855,13 @@ export async function claimWikiGiftService(
         };
       }
 
-      // 2. Tịch thu thẻ của người gửi
-      await tx.userInventory.delete({ where: { id: senderInventory.id } });
+      // 2. Tịch thu thẻ của người gửi nguyên tử
+      const deletedSender = await tx.userInventory.deleteMany({
+        where: { id: senderInventory.id, userId: msg.senderId, cardId: cardId },
+      });
+      if (deletedSender.count !== 1) {
+        throw new Error("Người gửi không còn sở hữu thẻ này nữa.");
+      }
 
       // 3. Trao thẻ cho người nhận
       const receiverInventory = await tx.userInventory.findUnique({
@@ -429,7 +870,11 @@ export async function claimWikiGiftService(
 
       let stardustGained = 0;
       if (receiverInventory) {
-        // Đã có thẻ -> Phân rã thành Bụi Sao
+        // Đã có thẻ -> Phân rã thành Bụi Sao (đọc rarity chuẩn từ DB)
+        const dbCard = await tx.wikiCard.findUnique({
+          where: { id: cardId },
+          select: { rarity: true },
+        });
         const STARDUST_MAP: Record<string, number> = {
           N: 1,
           R: 5,
@@ -439,7 +884,7 @@ export async function claimWikiGiftService(
           LR: 1000,
           MR: 5000,
         };
-        stardustGained = STARDUST_MAP[cardData.rarity] || 1;
+        stardustGained = STARDUST_MAP[dbCard?.rarity || "N"] || 1;
         await tx.user.update({
           where: { id: currentUserId },
           data: { stardust: { increment: stardustGained } },
@@ -451,14 +896,9 @@ export async function claimWikiGiftService(
         });
       }
 
-      // 4. Cập nhật trạng thái hộp quà thành "Đã nhận"
-      cardData.claimed = true;
-      const updatedMsg = await tx.chatMessage.update({
+      // 4. Đọc lại tin nhắn đã đánh dấu đã nhận
+      const updatedMsg = await tx.chatMessage.findUnique({
         where: { id: messageId },
-        data: {
-          fileUrl: JSON.stringify(cardData),
-          content: "Bạn đã nhận một thẻ Wiki!",
-        },
         include: {
           sender: {
             select: { id: true, name: true, image: true, avatar: true },
@@ -773,6 +1213,11 @@ export async function leaveChatGroupService(
       return { success: false, error: "Không tìm thấy nhóm", statusCode: 404 };
     }
 
+    const isMember = group.members.some((m) => m.userId === currentUserId);
+    if (!isMember) {
+      return { success: false, error: "Bạn không phải thành viên của nhóm này", statusCode: 403 };
+    }
+
     // Nếu là trưởng nhóm và còn thành viên khác -> Phải chuyển quyền trước
     if (group.leaderId === currentUserId && group.members.length > 1) {
       return {
@@ -782,20 +1227,50 @@ export async function leaveChatGroupService(
       };
     }
 
-    await prisma.groupMember.delete({
-      where: { groupId_userId: { groupId, userId: currentUserId } },
+    const leaveMessage = await prisma.$transaction(async (tx) => {
+      const user = await tx.user.findUnique({
+        where: { id: currentUserId },
+        select: { name: true, fullName: true, username: true },
+      });
+      const displayName = user?.fullName?.trim() || user?.name?.trim() || user?.username || "Thành viên";
+      const sysText = `[SYS:LEAVE:${currentUserId}] ${displayName} đã rời khỏi nhóm`;
+
+      const createdMsg = await tx.chatMessage.create({
+        data: {
+          senderId: currentUserId,
+          receiverId: null,
+          groupId,
+          content: sysText,
+          messageType: "TEXT",
+          isGiftCard: false,
+          createdAt: new Date(),
+        },
+        include: {
+          sender: {
+            select: { id: true, name: true, image: true, avatar: true },
+          },
+        },
+      });
+
+      await tx.groupMember.delete({
+        where: { groupId_userId: { groupId, userId: currentUserId } },
+      });
+
+      return createdMsg;
     });
 
     // Thu hồi quyền truy cập Socket.IO room tức thì
     if ((global as any).__socketIo) {
       (global as any).__socketIo.in(currentUserId).socketsLeave(`group_${groupId}`);
-      (global as any).__socketIo.to(`group_${groupId}`).emit("receive_message", {
-        content: `[SYS:LEAVE:${currentUserId}]`,
-        groupId,
-      });
+      (global as any).__socketIo.to(`group_${groupId}`).emit("receive_message", leaveMessage);
     }
 
-    return { success: true, message: "Đã rời khỏi nhóm" };
+    return {
+      success: true,
+      message: "Đã rời khỏi nhóm",
+      data: { leaveMessage },
+      leaveMessage,
+    };
   } catch (error: any) {
     console.error("LỖI RỜI NHÓM:", error);
     return { success: false, error: error.message, statusCode: 500 };

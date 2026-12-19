@@ -51,7 +51,11 @@ export async function advancedSearchAndRank(request: SearchRequest, pageToken?: 
     searchUrl.searchParams.set("key", getApiKey());
     if (pageToken) searchUrl.searchParams.set("pageToken", pageToken);
 
-    const searchRes = await fetch(searchUrl.toString()).then(res => res.json());
+    const searchHttpRes = await fetch(searchUrl.toString());
+    const searchRes = await searchHttpRes.json();
+    if (!searchHttpRes.ok || searchRes?.error) {
+      throw new Error(searchRes?.error?.message || `YouTube Search API error (${searchHttpRes.status})`);
+    }
     
     let rankedItems: VideoDTO[] = [];
     const videoIds = new Set<string>();
@@ -92,7 +96,11 @@ export async function advancedSearchAndRank(request: SearchRequest, pageToken?: 
       detailUrl.searchParams.set("id", Array.from(videoIds).join(","));
       detailUrl.searchParams.set("key", getApiKey());
 
-      const detailRes = await fetch(detailUrl.toString()).then(res => res.json());
+      const detailHttpRes = await fetch(detailUrl.toString());
+      const detailRes = await detailHttpRes.json();
+      if (!detailHttpRes.ok || detailRes?.error) {
+        throw new Error(detailRes?.error?.message || `YouTube Videos API error (${detailHttpRes.status})`);
+      }
       if (detailRes.items) {
         for (const item of detailRes.items) {
           const snippet = item.snippet;
@@ -124,15 +132,17 @@ export async function advancedSearchAndRank(request: SearchRequest, pageToken?: 
 
     const responseData = { items: rankedItems, nextPageToken: nextToken };
 
-    // LƯU CACHE
-    try {
-      await prisma.youtubeSearchCache.upsert({
-        where: { cacheKey },
-        update: { responseJson: JSON.stringify(responseData), lastUpdated: new Date() },
-        create: { cacheKey, responseJson: JSON.stringify(responseData), lastUpdated: new Date() }
-      });
-    } catch (e: any) {
-      console.error("⚠️ Lỗi lưu Cache Search:", e.message);
+    // CHỈ LƯU CACHE KHI CÓ DỮ LIỆU THỰC (tránh đầu độc cache 7 ngày khi lỗi/hết quota)
+    if (rankedItems.length > 0) {
+      try {
+        await prisma.youtubeSearchCache.upsert({
+          where: { cacheKey },
+          update: { responseJson: JSON.stringify(responseData), lastUpdated: new Date() },
+          create: { cacheKey, responseJson: JSON.stringify(responseData), lastUpdated: new Date() }
+        });
+      } catch (e: any) {
+        console.error("⚠️ Lỗi lưu Cache Search:", e.message);
+      }
     }
 
     return responseData;
@@ -176,8 +186,13 @@ export async function getVideoContext(videoId: string) {
   url.searchParams.set("key", getApiKey());
 
   try {
-    // 1. Lấy Tiêu đề và Mô tả từ YouTube API (Logic cũ vẫn giữ nguyên để làm backup)
-    const response = await fetch(url.toString()).then(res => res.json());
+    const httpRes = await fetch(url.toString());
+    const response = await httpRes.json();
+    if (!httpRes.ok || response?.error) {
+      console.warn(`⚠️ Lỗi YouTube Detail (${httpRes.status}):`, response?.error?.message);
+      return null;
+    }
+
     let title = "";
     let description = "";
 
@@ -186,7 +201,7 @@ export async function getVideoContext(videoId: string) {
       title = snippet.title;
       description = snippet.description;
     } else {
-      return "Video này là bài giảng hướng dẫn lập trình thực chiến..."; 
+      return null;
     }
 
     // 2. Cào Phụ đề bằng youtube-transcript 
@@ -217,8 +232,8 @@ export async function getVideoContext(videoId: string) {
     return fullContext;
 
   } catch (e) {
-    console.error("⚠️ Lỗi gọi YouTube Detail (Hết Quota) - Đã dùng Context Giả lập cho AI.");
-    return "Video này là bài giảng hướng dẫn lập trình thực chiến...";
+    console.error("⚠️ Lỗi gọi YouTube Detail:", e);
+    return null;
   }
 }
 
@@ -246,7 +261,11 @@ export async function getPlaylistItems(playlistId: string, pageToken?: string, m
     url.searchParams.set("key", getApiKey());
     if (pageToken) url.searchParams.set("pageToken", pageToken);
 
-    const response = await fetch(url.toString()).then(res => res.json());
+    const httpRes = await fetch(url.toString());
+    const response = await httpRes.json();
+    if (!httpRes.ok || response?.error) {
+      throw new Error(response?.error?.message || `YouTube Playlist API error (${httpRes.status})`);
+    }
     const items: VideoDTO[] = [];
     const nextToken = response.nextPageToken || null;
 
@@ -265,14 +284,16 @@ export async function getPlaylistItems(playlistId: string, pageToken?: string, m
 
     const result = { items, nextPageToken: nextToken };
 
-    try {
-      await prisma.youtubeSearchCache.upsert({
-        where: { cacheKey },
-        update: { responseJson: JSON.stringify(result), lastUpdated: new Date() },
-        create: { cacheKey, responseJson: JSON.stringify(result), lastUpdated: new Date() }
-      });
-    } catch (e: any) {
-      console.error("⚠️ Lỗi lưu Cache Playlist:", e.message);
+    if (items.length > 0) {
+      try {
+        await prisma.youtubeSearchCache.upsert({
+          where: { cacheKey },
+          update: { responseJson: JSON.stringify(result), lastUpdated: new Date() },
+          create: { cacheKey, responseJson: JSON.stringify(result), lastUpdated: new Date() }
+        });
+      } catch (e: any) {
+        console.error("⚠️ Lỗi lưu Cache Playlist:", e.message);
+      }
     }
 
     return result;

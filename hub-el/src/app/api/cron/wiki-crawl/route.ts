@@ -1,9 +1,26 @@
 import { NextResponse } from "next/server";
-import { prisma } from "@/lib/prisma"; 
+import { prisma } from "@/lib/prisma";
+import { verifyCronBearerAuth } from "@/lib/cron-auth";
+import { requireAdminAction } from "@/lib/auth-guard";
 
 const WIKI_RANDOM_API = "https://en.wikipedia.org/w/api.php?format=json&action=query&generator=random&grnnamespace=0&grnlimit=20&prop=extracts|pageimages|info&piprop=thumbnail&pithumbsize=800&exintro=true&explaintext=true";
 
 export async function GET(request: Request) {
+  if (request.headers.has("authorization")) {
+    const cronAuth = verifyCronBearerAuth(request);
+    if (!cronAuth.ok) {
+      return NextResponse.json({ status: "error", error: cronAuth.error }, { status: cronAuth.status });
+    }
+  } else {
+    const adminAuth = await requireAdminAction();
+    if (!adminAuth.ok) {
+      return NextResponse.json(
+        { status: "error", error: adminAuth.error },
+        { status: adminAuth.code === "FORBIDDEN" ? 403 : 401 }
+      );
+    }
+  }
+
   const TARGET_TOTAL_CARDS = 20; 
   const MAX_LOOPS = 10; // Tăng số vòng lặp vì điều kiện lọc ảnh sẽ làm tỉ lệ bỏ qua bài cao hơn
   

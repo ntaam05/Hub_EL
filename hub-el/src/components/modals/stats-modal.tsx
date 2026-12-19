@@ -5,6 +5,14 @@ import { usePathname } from "next/navigation";
 import { X, Flame, Clock, Target, Zap, BookOpen, TrendingUp, ShieldAlert, Sparkles, Trophy, MessageSquare, Users, Video, ListTodo, Wallet, ArrowRightLeft, Crown, Globe, Snowflake, Share2, Gem, Coins, Star } from "lucide-react";
 import { getUserFullStats } from "@/actions/stats";
 import { cn } from "@/lib/utils";
+import {
+  USER_SYNC_EVENTS,
+  applyUserProfileUpdate,
+  applyUserStatsUpdate,
+  computeQuizAccuracyStats,
+  type UserStatsUpdateDetail,
+} from "@/lib/user-sync-events";
+import { RARITY_ORDER, getCardRarityToken } from "@/lib/card-theme";
 
 export function StatsModal({ onClose }: { onClose: () => void }) {
   const [data, setData] = useState<any>(null);
@@ -38,48 +46,79 @@ export function StatsModal({ onClose }: { onClose: () => void }) {
 
   // Gọi API lấy dữ liệu thống kê
   useEffect(() => {
+    let active = true;
     (async () => {
-      const res = await getUserFullStats();
-      if (res.success) setData(res.data);
-      setLoading(false);
+      try {
+        const res = await getUserFullStats();
+        if (active && res.success) setData(res.data);
+      } finally {
+        if (active) setLoading(false);
+      }
     })();
+    return () => {
+      active = false;
+    };
   }, []);
 
-  // Lắng nghe sự kiện cập nhật XP, Xu, Năng lượng TỨC THỜI cho Modal
+  // Lắng nghe sự kiện cập nhật stats và profile TỨC THỜI cho Modal + làm mới dữ liệu authoritative có debounce
   useEffect(() => {
+    let active = true;
+    let refreshTimer: ReturnType<typeof setTimeout> | null = null;
+
+    const scheduleAuthoritativeRefresh = () => {
+      if (refreshTimer) clearTimeout(refreshTimer);
+      refreshTimer = setTimeout(async () => {
+        try {
+          const res = await getUserFullStats();
+          if (active && res.success && res.data) {
+            setData(res.data);
+          }
+        } catch {
+          /* ignore transient error */
+        }
+      }, 150);
+    };
+
     const handleStatsUpdate = (e: Event) => {
-      const customEvent = e as CustomEvent;
-      const { xpDelta = 0, coinsDelta = 0, energyCost = 0 } = customEvent.detail;
-      
+      const detail = (e as CustomEvent<UserStatsUpdateDetail>).detail;
       setData((prev: any) => {
         if (!prev || !prev.user) return prev;
-        const baseUser = prev.user;
-        
-        let newXp = (baseUser.xp || 0) + xpDelta;
-        let newLevel = baseUser.level || 1;
-        let reqXp = Math.floor(500 + Math.pow(newLevel, 2) * 20);
-
-        while (newXp >= reqXp) {
-          newXp -= reqXp;
-          newLevel += 1;
-          reqXp = Math.floor(500 + Math.pow(newLevel, 2) * 20);
-        }
-
         return {
           ...prev,
-          user: {
-            ...baseUser,
-            xp: newXp,
-            level: newLevel,
-            freeCoins: (baseUser.freeCoins || 0) + coinsDelta,
-            aiTokens: Math.max(0, (baseUser.aiTokens || 0) - energyCost)
-          }
+          user: applyUserStatsUpdate(prev.user, detail),
         };
       });
+      scheduleAuthoritativeRefresh();
     };
-    
-    window.addEventListener('updateUserStats', handleStatsUpdate);
-    return () => window.removeEventListener('updateUserStats', handleStatsUpdate);
+
+    const handleProfileUpdate = (e: Event) => {
+      const detail = (e as CustomEvent<Record<string, unknown>>).detail;
+      setData((prev: any) => {
+        if (!prev || !prev.user) return prev;
+        return {
+          ...prev,
+          user: applyUserProfileUpdate(prev.user, detail),
+        };
+      });
+      scheduleAuthoritativeRefresh();
+    };
+
+    const handleAuthoritativeOnly = () => {
+      scheduleAuthoritativeRefresh();
+    };
+
+    window.addEventListener(USER_SYNC_EVENTS.STATS, handleStatsUpdate);
+    window.addEventListener(USER_SYNC_EVENTS.PROFILE, handleProfileUpdate);
+    window.addEventListener(USER_SYNC_EVENTS.INVENTORY, handleAuthoritativeOnly);
+    window.addEventListener(USER_SYNC_EVENTS.QUIZ_COMPLETED, handleAuthoritativeOnly);
+    return () => {
+      active = false;
+      if (refreshTimer) clearTimeout(refreshTimer);
+      window.removeEventListener(USER_SYNC_EVENTS.STATS, handleStatsUpdate);
+      window.removeEventListener(USER_SYNC_EVENTS.PROFILE, handleProfileUpdate);
+      window.removeEventListener(USER_SYNC_EVENTS.INVENTORY, handleAuthoritativeOnly);
+      window.removeEventListener(USER_SYNC_EVENTS.QUIZ_COMPLETED, handleAuthoritativeOnly);
+    };
   }, []);
 
   // Gộp 2 bảng `Order` và `CoinTransaction`
@@ -100,7 +139,7 @@ export function StatsModal({ onClose }: { onClose: () => void }) {
   }, [data]);
 
   if (loading) return (
-    <div className={cn("fixed top-16 right-0 bottom-0 z-[999] bg-black/60 backdrop-blur-sm flex items-center justify-center transition-all duration-300 left-0", isSidebarCollapsed ? "lg:left-20" : "lg:left-64")}>
+    <div className={cn("fixed top-20 right-0 bottom-0 z-[999] bg-black/60 backdrop-blur-sm flex items-center justify-center transition-all duration-300 left-0", isSidebarCollapsed ? "md:left-20" : "md:left-64")}>
       <div className="flex flex-col items-center gap-4"><div className="animate-spin rounded-full h-12 w-12 border-b-4 border-blue-500" /><p className="text-blue-400 font-bold animate-pulse text-sm">Đang nạp kho dữ liệu...</p></div>
     </div>
   );
@@ -119,18 +158,11 @@ export function StatsModal({ onClose }: { onClose: () => void }) {
            taskDate.getFullYear() === today.getFullYear();
   });
 
-  // Tính toán ĐỘ CHÍNH XÁC QUÍZ
-  let totalQuestions = 0;
-  let correctQuestions = 0;
-  
-  if (recentQuizzes && recentQuizzes.length > 0) {
-    totalQuestions = recentQuizzes.reduce((sum: number, q: any) => sum + (q.totalQuizzes || 0), 0);
-    correctQuestions = recentQuizzes.reduce((sum: number, q: any) => sum + (q.correctCount || 0), 0);
-  } else {
-    correctQuestions = stats.correctQuizAnswers || 0;
-    totalQuestions = Math.max(correctQuestions, (stats.totalQuizAttempts || 0) * 5); 
-  }
-  const accuracy = totalQuestions > 0 ? Math.round((correctQuestions / totalQuestions) * 100) : 0;
+  // Tính toán ĐỘ CHÍNH XÁC QUÍZ (đồng bộ công thức tổng câu từ totalQuizAttempts với backend & Mobile)
+  const { totalQuestions, correctQuestions, accuracy } = computeQuizAccuracyStats(
+    recentQuizzes,
+    stats
+  );
   
   // Thời gian xem Video
   const totalSeconds = stats.totalStudySeconds || 0;
@@ -144,8 +176,8 @@ export function StatsModal({ onClose }: { onClose: () => void }) {
   const totalVideoProgress = completedVideos + inProgressVideos;
 
   const countRarity = (rarity: string) => inventory.filter((i: any) => i.card.rarity === rarity).length;
-  const completedCards = inventory.filter((i: any) => i.isCompleted || (i.card?.awakenedStars || 0) >= (i.card?.totalStars || 1)).length;
-  const untouchedCards = inventory.filter((i: any) => (i.card?.awakenedStars || 0) === 0 && !i.isCompleted).length;
+  const completedCards = inventory.filter((i: any) => i.isCompleted || (i.currentStar || 0) >= (i.card?.totalStars || 1)).length;
+  const untouchedCards = inventory.filter((i: any) => (i.currentStar || 0) === 0 && !i.isCompleted).length;
   const learningCards = inventory.length - completedCards - untouchedCards;
   const countVocab = inventory.reduce((acc: number, curr: any) => acc + (curr.card?.vocabularies?.length || 0), 0);
 
@@ -163,7 +195,7 @@ export function StatsModal({ onClose }: { onClose: () => void }) {
   ];
 
   return (
-    <div className={cn("fixed top-16 right-0 bottom-0 z-[999] p-4 lg:p-6 bg-black/40 backdrop-blur-sm flex items-center justify-center animate-in fade-in duration-200 transition-all duration-300 left-0", isSidebarCollapsed ? "lg:left-20" : "lg:left-64")}>
+    <div className={cn("fixed top-20 right-0 bottom-0 z-[999] p-4 lg:p-6 bg-black/40 backdrop-blur-sm flex items-center justify-center animate-in fade-in duration-200 transition-all duration-300 left-0", isSidebarCollapsed ? "md:left-20" : "md:left-64")}>
       <style dangerouslySetInnerHTML={{__html: `@media (pointer: coarse) { .custom-scrollbar::-webkit-scrollbar { display: none; width: 0; height: 0; } .custom-scrollbar { -ms-overflow-style: none; scrollbar-width: none; } } @media (pointer: fine) { .custom-scrollbar::-webkit-scrollbar { width: 4px; height: 4px; } .custom-scrollbar::-webkit-scrollbar-track { background: transparent; } .custom-scrollbar::-webkit-scrollbar-thumb { background: rgba(150, 150, 150, 0.3); border-radius: 10px; } .custom-scrollbar::-webkit-scrollbar-thumb:hover { background: rgba(150, 150, 150, 0.5); } }`}} />
       
       <div className="w-full h-full bg-slate-50 dark:bg-[#0d0d12] border border-slate-200 dark:border-white/10 rounded-2xl shadow-2xl flex flex-col overflow-hidden max-w-[1800px]">
@@ -194,7 +226,7 @@ export function StatsModal({ onClose }: { onClose: () => void }) {
         </div>
 
         {/* NỘI DUNG CHÍNH */}
-        <div className="flex-1 overflow-y-auto lg:overflow-hidden p-4 lg:p-6 custom-scrollbar bg-slate-50 dark:bg-transparent dark:bg-[radial-gradient(circle_at_50%_0%,_rgba(56,189,248,0.03)_0%,_transparent_50%)]">
+        <div className="flex-1 min-h-0 overflow-y-auto p-4 lg:p-6 custom-scrollbar bg-slate-50 dark:bg-transparent dark:bg-[radial-gradient(circle_at_50%_0%,_rgba(56,189,248,0.03)_0%,_transparent_50%)]">
           
           {/* TAB 1: TỔNG QUAN */}
           {activeTab === 'overview' && (
@@ -275,32 +307,38 @@ export function StatsModal({ onClose }: { onClose: () => void }) {
 
           {/* TAB 3: KHO GACHA */}
           {activeTab === 'gacha' && (
-            <div className="grid grid-cols-1 xl:grid-cols-2 gap-6 h-full animate-in fade-in slide-in-from-bottom-2">
-              <div className="flex flex-col space-y-6 h-full overflow-hidden">
+            <div className="grid grid-cols-1 xl:grid-cols-2 gap-6 min-h-full animate-in fade-in slide-in-from-bottom-2">
+              <div className="flex flex-col space-y-6 min-h-0">
                 <div className="p-6 rounded-2xl bg-white dark:bg-white/[0.02] border border-slate-200 dark:border-white/5 shrink-0 shadow-sm dark:shadow-none">
                   <div className="flex justify-between items-center mb-6 shrink-0"><h4 className="text-xs font-black text-slate-500 dark:text-slate-400 uppercase tracking-widest flex items-center gap-2"><Sparkles className="w-4 h-4 text-purple-400" /> Bộ sưu tập Thẻ</h4><span className="text-[10px] px-3 py-1.5 bg-green-500/10 text-green-600 dark:text-green-400 rounded-lg border border-green-500/20 font-black shrink-0">{user.stardust} BỤI SAO</span></div>
                   <div className="mb-6 bg-slate-50 dark:bg-black/20 p-4 rounded-2xl border border-slate-100 dark:border-white/5 shrink-0"><div className="flex justify-between items-center mb-2"><span className="text-[11px] font-bold text-slate-500 dark:text-white/50 uppercase">Tỉ lệ hoàn thành</span><span className="text-sm font-black text-slate-800 dark:text-white">{uniqueCardsOwned} / {totalCards} Thẻ</span></div><ProgressBar current={uniqueCardsOwned} max={totalCards} color="bg-gradient-to-r from-blue-500 to-purple-500" height="h-2" /></div>
-                  <div className="grid grid-cols-6 gap-2 shrink-0">
-                    <RarityBoxSmall label="MR/LR" count={countRarity("MR") + countRarity("LR")} color="text-pink-500" border="border-pink-500/30" />
-                    <RarityBoxSmall label="UR" count={countRarity("UR")} color="text-red-500" border="border-red-500/30" />
-                    <RarityBoxSmall label="SSR" count={countRarity("SSR")} color="text-yellow-500" border="border-yellow-500/30" />
-                    <RarityBoxSmall label="SR" count={countRarity("SR")} color="text-purple-400" border="border-purple-400/30" />
-                    <RarityBoxSmall label="R" count={countRarity("R")} color="text-blue-400" border="border-blue-400/30" />
-                    <RarityBoxSmall label="N" count={countRarity("N")} color="text-slate-400" border="border-slate-400/30" />
+                  <div className="grid grid-cols-4 sm:grid-cols-7 gap-2 shrink-0">
+                    {RARITY_ORDER.map((rarity) => {
+                      const token = getCardRarityToken(rarity);
+                      return (
+                        <RarityBoxSmall
+                          key={rarity}
+                          label={rarity}
+                          count={countRarity(rarity)}
+                          color={token.textClass}
+                          border={token.softBorderClass}
+                        />
+                      );
+                    })}
                   </div>
                 </div>
-                <div className="p-5 rounded-2xl bg-white dark:bg-white/[0.02] border border-slate-200 dark:border-white/5 flex-1 flex flex-col justify-between overflow-hidden shadow-sm dark:shadow-none">
+                <div className="p-5 rounded-2xl bg-white dark:bg-white/[0.02] border border-slate-200 dark:border-white/5 flex-1 flex flex-col justify-between min-h-0 shadow-sm dark:shadow-none">
                   <h4 className="text-[11px] font-black text-slate-500 dark:text-slate-400 uppercase tracking-widest mb-3 flex items-center gap-2 shrink-0"><ShieldAlert className="w-3.5 h-3.5 text-red-400" /> Hệ thống Bảo hiểm (Pity)</h4>
                   <div className="space-y-3 flex-1 flex flex-col justify-center shrink-0">
-                    <PityBar label="Bảo hiểm UR (Max 120)" current={user.pityUR} max={120} color="bg-red-500" textClass="text-[11px] lg:text-sm" height="h-1.5 lg:h-2" spacing="space-y-1.5 lg:space-y-2" />
-                    <PityBar label="Bảo hiểm SSR (Max 50)" current={user.pitySSR} max={50} color="bg-yellow-500" textClass="text-[11px] lg:text-sm" height="h-1.5 lg:h-2" spacing="space-y-1.5 lg:space-y-2" />
-                    <PityBar label="Bảo hiểm SR (Max 10)" current={user.pitySR} max={10} color="bg-purple-500" textClass="text-[11px] lg:text-sm" height="h-1.5 lg:h-2" spacing="space-y-1.5 lg:space-y-2" />
+                    <PityBar label="Bảo hiểm UR (Max 120)" current={user.pityUR} max={120} color={getCardRarityToken("UR").barClass} textClass="text-[11px] lg:text-sm" height="h-1.5 lg:h-2" spacing="space-y-1.5 lg:space-y-2" />
+                    <PityBar label="Bảo hiểm SSR (Max 50)" current={user.pitySSR} max={50} color={getCardRarityToken("SSR").barClass} textClass="text-[11px] lg:text-sm" height="h-1.5 lg:h-2" spacing="space-y-1.5 lg:space-y-2" />
+                    <PityBar label="Bảo hiểm SR (Max 10)" current={user.pitySR} max={10} color={getCardRarityToken("SR").barClass} textClass="text-[11px] lg:text-sm" height="h-1.5 lg:h-2" spacing="space-y-1.5 lg:space-y-2" />
                   </div>
                   <div className="mt-3 p-2 bg-red-500/5 border border-red-500/10 rounded-lg text-center shrink-0"><p className="text-[10px] lg:text-xs text-slate-500 dark:text-white/50 uppercase font-bold tracking-widest">Đã thực hiện tổng cộng <span className="text-slate-800 dark:text-white text-[15px]">{stats.totalGachaPulls || 0}</span> lệnh</p></div>
                 </div>
               </div>
-              <div className="flex flex-col h-full overflow-hidden">
-                <div className="p-6 lg:p-7 rounded-2xl bg-white dark:bg-white/[0.02] border border-slate-200 dark:border-white/5 h-full flex flex-col overflow-hidden shadow-sm dark:shadow-none">
+              <div className="flex flex-col min-h-0">
+                <div className="p-6 lg:p-7 rounded-2xl bg-white dark:bg-white/[0.02] border border-slate-200 dark:border-white/5 h-full flex flex-col min-h-0 shadow-sm dark:shadow-none">
                   <h4 className="text-xs lg:text-xs font-black text-slate-500 dark:text-slate-400 uppercase tracking-widest mb-6 lg:mb-7 flex items-center gap-2 shrink-0"><Star className="w-4 h-4 text-yellow-400" /> Trạng thái học thẻ</h4>
                   <div className="space-y-4 lg:space-y-5 shrink-0 mt-2 lg:mt-3"><ActivityRow icon={<Star className="w-4 h-4 text-green-500 fill-green-500" />} label="Đã Hoàn thành (Full Sao)" value={completedCards} /><ActivityRow icon={<Star className="w-4 h-4 text-yellow-500" />} label="Đang cày dở" value={learningCards} /><ActivityRow icon={<BookOpen className="w-4 h-4 text-slate-400" />} label="Mới (Chưa đụng)" value={untouchedCards} /></div>
                   <div className="flex-1 flex flex-col items-center justify-center mt-10 lg:mt-12 overflow-hidden">

@@ -93,7 +93,7 @@ export default function AchievementsPage() {
   }, [serverData, viewMode]);
 
   return (
-    <div className="min-h-[calc(100vh-64px)] bg-slate-50 dark:bg-[#050810] p-4 md:p-6 lg:p-8 overflow-hidden relative">
+    <div className="min-h-full bg-slate-50 dark:bg-[#050810] p-4 md:p-6 lg:p-8 overflow-x-hidden relative">
 
       <div className="fixed inset-0 overflow-hidden pointer-events-none z-0">
         <div className="absolute top-[20%] left-[10%] w-[800px] h-[800px] bg-sky-400/20 dark:bg-sky-500/10 rounded-full blur-[128px] animate-spin [animation-duration:70s]" />

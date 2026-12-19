@@ -296,10 +296,19 @@ export async function getLeaderboardService(
     } else {
       // timeFrame in ['DAY', 'WEEK', 'MONTH']
       const startDate = getStartDate(timeframe);
+      const dailyOrderBy =
+        category === "TIME"
+          ? { _sum: { studySeconds: "desc" as const } }
+          : category === "AI_KILLER"
+            ? { _sum: { correctAnswers: "desc" as const } }
+            : { _sum: { xpGained: "desc" as const } };
+
       const dailyData = await prisma.dailyStat.groupBy({
         by: ["userId"],
         where: { date: { gte: startDate } },
         _sum: { xpGained: true, studySeconds: true, correctAnswers: true, quizAttempts: true },
+        orderBy: dailyOrderBy,
+        take: 100,
       });
 
       if (dailyData.length > 0) {
@@ -470,9 +479,56 @@ export async function getLeaderboardService(
             }
           }
 
-          // Tính thứ hạng tương đối (Số người có điểm cao hơn + 1)
-          const higherCount = combined.filter((p) => p.scoreValue > myScoreValue).length;
-          const myRank = higherCount + 1;
+          // Tính thứ hạng chính xác toàn hệ thống (không bị giới hạn bởi Top 100 hiển thị)
+          const mockHigherCount = mockData.filter((p) => p.scoreValue > myScoreValue).length;
+          let realHigherCount = realData.filter((p) => p.scoreValue > myScoreValue).length;
+
+          try {
+            if (category === "STREAK") {
+              realHigherCount = await prisma.user.count({
+                where: { isActive: true, currentStreak: { gt: myScoreValue } },
+              });
+            } else if (timeframe === "ALL") {
+              if (category === "GRINDER") {
+                realHigherCount = await prisma.user.count({
+                  where: {
+                    isActive: true,
+                    OR: [
+                      { level: { gt: me.level } },
+                      { level: me.level, xp: { gt: me.xp } },
+                    ],
+                  },
+                });
+              } else if (category === "TIME") {
+                realHigherCount = await prisma.userStats.count({
+                  where: { user: { isActive: true }, totalStudySeconds: { gt: myScoreValue } },
+                });
+              } else if (category === "AI_KILLER") {
+                realHigherCount = await prisma.userStats.count({
+                  where: { user: { isActive: true }, correctQuizAnswers: { gt: myScoreValue } },
+                });
+              }
+            } else {
+              const startDate = getStartDate(timeframe);
+              const havingFilter =
+                category === "TIME"
+                  ? { studySeconds: { _sum: { gt: myScoreValue } } }
+                  : category === "AI_KILLER"
+                    ? { correctAnswers: { _sum: { gt: myScoreValue } } }
+                    : { xpGained: { _sum: { gt: myScoreValue } } };
+
+              const higherGroups = await prisma.dailyStat.groupBy({
+                by: ["userId"],
+                where: { date: { gte: startDate }, user: { isActive: true } },
+                having: havingFilter,
+              });
+              realHigherCount = higherGroups.length;
+            }
+          } catch {
+            realHigherCount = realData.filter((p) => p.scoreValue > myScoreValue).length;
+          }
+
+          const myRank = realHigherCount + mockHigherCount + 1;
 
           currentUserRank = {
             rank: myRank,

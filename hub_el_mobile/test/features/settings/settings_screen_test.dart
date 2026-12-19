@@ -20,7 +20,8 @@ class MockSettingsRepoForWidgets implements SettingsRepository {
   }
 
   @override
-  Future<ApiResult<String>> sendOtp() async => const ApiSuccess('OTP Sent');
+  Future<ApiResult<String>> sendOtp({String? purpose}) async =>
+      const ApiSuccess('OTP Sent');
 
   @override
   Future<ApiResult<String>> verifyOtp(String code) async => const ApiSuccess('OTP Verified');
@@ -56,7 +57,8 @@ class MockSettingsRepoForWidgets implements SettingsRepository {
       const ApiSuccess('Feedback Submitted');
 
   @override
-  Future<ApiResult<String>> deleteAccount() async => const ApiSuccess('Account Deleted');
+  Future<ApiResult<String>> deleteAccount({String? password, String? otpCode}) async =>
+      const ApiSuccess('Account Deleted');
 
   @override
   Future<ApiResult<List<String>>> getInterestTags() async =>
@@ -127,8 +129,8 @@ void main() {
 
     expect(find.text('Quyền Riêng Tư'), findsOneWidget);
     expect(find.text('Hiển thị trạng thái Online'), findsOneWidget);
-    expect(find.text('Cho phép nhận lời mời kết bạn'), findsOneWidget);
     expect(find.text('Hồ sơ công khai'), findsOneWidget);
+    expect(find.text('Phạm vi xem hồ sơ:'), findsOneWidget);
     expect(find.text('Lưu Quyền Riêng Tư'), findsOneWidget);
   });
 

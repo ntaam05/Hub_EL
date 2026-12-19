@@ -1,11 +1,11 @@
 // src/app/api/v1/vocabulary/context/route.ts
 import { NextResponse } from "next/server";
-import { authenticateApiRequest } from "@/lib/api-auth";
+import { authenticateActiveApiRequest } from "@/lib/api-auth";
 import { getVocabularyContextService } from "@/services/vocabulary.service";
 
 export async function GET(req: Request) {
   try {
-    const auth = authenticateApiRequest(req);
+    const auth = await authenticateActiveApiRequest(req);
     if (auth.errorResponse) return auth.errorResponse;
 
     const url = new URL(req.url);
@@ -19,7 +19,14 @@ export async function GET(req: Request) {
       );
     }
 
-    const cardId = parseInt(cardIdStr, 10);
+    const cardId = Number(cardIdStr);
+    if (!Number.isInteger(cardId) || cardId <= 0) {
+      return NextResponse.json(
+        { success: false, error: "cardId phải là số nguyên dương hợp lệ." },
+        { status: 400 }
+      );
+    }
+
     const res = await getVocabularyContextService(auth.userId, cardId, targetWord);
 
     if (!res.success) {

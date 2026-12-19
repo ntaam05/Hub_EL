@@ -1,5 +1,6 @@
 "use server";
 
+import { requireAdminAction } from "@/lib/auth-guard";
 import { prisma } from "@/lib/prisma";
 import { revalidatePath } from "next/cache";
 
@@ -9,6 +10,8 @@ import { revalidatePath } from "next/cache";
 
 // Lấy danh sách báo cáo (ĐÃ GỘP THEO VIDEO VÀ SẮP XẾP SỐ LƯỢNG)
 export async function getPendingReportsAction() {
+  const guard = await requireAdminAction();
+  if (!guard.ok) return { success: false, code: guard.code, error: guard.error };
   try {
     // 1. Lấy toàn bộ báo cáo PENDING
     const rawReports = await prisma.reportedVideo.findMany({
@@ -49,7 +52,10 @@ export async function getPendingReportsAction() {
 const REPORT_BAN_REWARD_COINS = 5;
 
 // Xử lý hàng loạt báo cáo cho 1 video
-export async function resolveReportGroupAction(videoId: string, actionType: "BAN" | "IGNORE", adminName: string) {
+export async function resolveReportGroupAction(videoId: string, actionType: "BAN" | "IGNORE", _adminName?: string) {
+  const guard = await requireAdminAction();
+  if (!guard.ok) return { success: false, code: guard.code, error: guard.error };
+  const adminName = guard.adminName;
   try {
     const result = await prisma.$transaction(async (tx) => {
       // 1. Lấy tất cả báo cáo PENDING của video này trước khi cập nhật
@@ -146,7 +152,10 @@ export async function resolveReportGroupAction(videoId: string, actionType: "BAN
   }
 }
 
-export async function moderateVideoAction(videoId: string, title: string, channelName: string, status: "BANNED" | "APPROVED", adminName: string) {
+export async function moderateVideoAction(videoId: string, title: string, channelName: string, status: "BANNED" | "APPROVED", _adminName?: string) {
+  const guard = await requireAdminAction();
+  if (!guard.ok) return { success: false, code: guard.code, error: guard.error };
+  const adminName = guard.adminName;
   try {
     const existing = await prisma.moderatedVideo.findUnique({ where: { videoId } });
     
@@ -173,6 +182,8 @@ export async function moderateVideoAction(videoId: string, title: string, channe
 
 // Lấy danh sách các video đã bị đưa vào danh sách đen
 export async function getBannedVideosAction() {
+  const guard = await requireAdminAction();
+  if (!guard.ok) return { success: false, code: guard.code, error: guard.error };
   try {
     const bannedVideos = await prisma.moderatedVideo.findMany({
       where: { status: "BANNED" },
@@ -186,6 +197,8 @@ export async function getBannedVideosAction() {
 
 // Khôi phục video (Gỡ bỏ lệnh cấm)
 export async function unbanVideoAction(videoId: string) {
+  const guard = await requireAdminAction();
+  if (!guard.ok) return { success: false, code: guard.code, error: guard.error };
   try {
     // Xóa record khỏi bảng ModeratedVideo để video trở về trạng thái bình thường (vùng xám)
     await prisma.moderatedVideo.delete({

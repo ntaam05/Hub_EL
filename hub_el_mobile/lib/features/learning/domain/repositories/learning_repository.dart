@@ -24,19 +24,18 @@ abstract class ILearningRepository {
     int count = 5,
     String? mode,
   });
+  Future<ApiResult<QuizAnswerFeedbackEntity>> answerQuizQuestion({
+    required String sessionId,
+    required String questionId,
+    required String selectedOption,
+  });
   Future<ApiResult<QuizQuestionEntity>> generateNextQuestion({
-    required String videoId,
-    required int difficultyLevel,
-    List<String> previousQuestions = const [],
+    required String sessionId,
   });
   Future<ApiResult<QuizResultEntity>> submitQuiz({
-    required String videoId,
+    required String sessionId,
     String? videoTitle,
     String? channelName,
-    required int score,
-    required int correctCount,
-    required int totalQuizzes,
-    dynamic questionsData,
   });
 }
 

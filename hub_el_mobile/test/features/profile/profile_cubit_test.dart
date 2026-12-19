@@ -122,5 +122,55 @@ void main() {
       expect(cubit.state.status, ProfileStatus.success);
       expect(cubit.state.profile!.displayAvatar, newAvatar);
     });
+
+    test('ISS-17: updateProfile preserves email, displayAvatar, level, xp when server returns partial profile', () async {
+      repository.profileToReturn = const UserProfileEntity(
+        id: 'mock-1',
+        name: 'Hoàng Nhật Tâm',
+        email: 'tam@example.com',
+        displayAvatar: 'https://cdn.example.com/avatar.png',
+        level: 7,
+        xp: 1200,
+        isPro: true,
+      );
+      await cubit.loadProfile();
+
+      // Simulate PATCH /api/v1/settings/profile omitting email/avatar/level/xp
+      final partialRepo = _PartialUpdateProfileRepo();
+      final partialCubit = ProfileCubit(
+        getProfileUseCase: GetProfileUseCase(repository),
+        updateProfileUseCase: UpdateProfileUseCase(partialRepo),
+        updateAvatarUseCase: UpdateAvatarUseCase(repository),
+      );
+      await partialCubit.loadProfile();
+
+      final ok = await partialCubit.updateProfile(
+        const UpdateProfileRequest(bio: 'New bio', interests: ['IELTS']),
+      );
+      expect(ok, true);
+      expect(partialCubit.state.profile!.email, 'tam@example.com');
+      expect(partialCubit.state.profile!.displayAvatar, 'https://cdn.example.com/avatar.png');
+      expect(partialCubit.state.profile!.level, 7);
+      expect(partialCubit.state.profile!.xp, 1200);
+      expect(partialCubit.state.profile!.isPro, true);
+      expect(partialCubit.state.profile!.interests, ['IELTS']);
+      await partialCubit.close();
+    });
   });
+}
+
+class _PartialUpdateProfileRepo extends MockProfileRepository {
+  @override
+  Future<ApiResult<UserProfileEntity>> updateProfile(UpdateProfileRequest request) async {
+    return ApiSuccess(
+      UserProfileEntity(
+        id: 'mock-1',
+        fullName: request.fullName,
+        username: request.username,
+        email: '',
+        bio: request.bio,
+        interests: request.interests ?? const [],
+      ),
+    );
+  }
 }

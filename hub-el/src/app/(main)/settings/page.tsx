@@ -75,7 +75,7 @@ export default function SettingsPage() {
   };
 
   return (
-    <div className="ux dash-bg-gradient relative min-h-[calc(100vh-80px)] w-full overflow-x-hidden">
+    <div className="ux dash-bg-gradient relative min-h-full w-full overflow-x-hidden">
       {/* Hiệu ứng sao băng chạy nền */}
       <div className="dash-meteors" aria-hidden="true">
         {METEORS.map((m, idx) => (

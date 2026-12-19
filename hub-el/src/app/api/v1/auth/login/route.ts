@@ -2,6 +2,7 @@ import { NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
 import bcrypt from "bcryptjs";
 import { signAccessToken, signRefreshToken } from "@/lib/jwt";
+import { enforceApiRateLimit } from "@/lib/rate-limit";
 
 export async function POST(req: Request) {
   try {
@@ -21,8 +22,12 @@ export async function POST(req: Request) {
       );
     }
 
+    const cleanEmail = String(email).trim().toLowerCase();
+    const rateLimited = await enforceApiRateLimit(req, "AUTH_LOGIN", cleanEmail);
+    if (rateLimited) return rateLimited;
+
     const user = await prisma.user.findUnique({
-      where: { email: email.trim().toLowerCase() },
+      where: { email: cleanEmail },
     });
 
     if (!user || !user.password) {

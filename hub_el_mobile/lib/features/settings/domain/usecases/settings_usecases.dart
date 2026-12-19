@@ -13,7 +13,8 @@ class SendSecurityOtpUseCase {
   final SettingsRepository repository;
   const SendSecurityOtpUseCase(this.repository);
 
-  Future<ApiResult<String>> call() => repository.sendOtp();
+  Future<ApiResult<String>> call({String? purpose}) =>
+      repository.sendOtp(purpose: purpose);
 }
 
 class VerifySecurityOtpUseCase {
@@ -83,7 +84,8 @@ class DeleteAccountUseCase {
   final SettingsRepository repository;
   const DeleteAccountUseCase(this.repository);
 
-  Future<ApiResult<String>> call() => repository.deleteAccount();
+  Future<ApiResult<String>> call({String? password, String? otpCode}) =>
+      repository.deleteAccount(password: password, otpCode: otpCode);
 }
 
 class GetInterestTagsUseCase {

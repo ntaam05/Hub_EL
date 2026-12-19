@@ -251,6 +251,382 @@ export async function exchangeResourcesService(
   }
 }
 
+interface MoMoRuntimeConfig {
+  partnerCode: string;
+  accessKey: string;
+  secretKey: string;
+  domain: string;
+  createEndpoint: string;
+  queryEndpoint: string;
+}
+
+const SANDBOX_TEST_KEYS = new Set([
+  "MOMO",
+  "MOMOIQA420180417",
+  "F8BBA842ECF85",
+  "SvDmj2cOTYZmQQ3H",
+  "K951B6PE1waDMi640xX08PD3vg6EkVlz",
+  "PPuDXq1KowPT1ftR8DvlQTHhC03aul17",
+]);
+
+function getMoMoConfig():
+  | { ok: true; config: MoMoRuntimeConfig }
+  | { ok: false; error: string } {
+  const isProd = process.env.NODE_ENV === "production";
+  const partnerCode = (process.env.MOMO_PARTNER_CODE || "").trim();
+  const accessKey = (process.env.MOMO_ACCESS_KEY || "").trim();
+  const secretKey = (process.env.MOMO_SECRET_KEY || "").trim();
+
+  const domain = (
+    process.env.APP_URL ||
+    process.env.NEXTAUTH_URL ||
+    (isProd ? "" : "http://localhost:3000")
+  )
+    .trim()
+    .replace(/\/+$/, "");
+
+  const createEndpoint = (
+    process.env.MOMO_ENDPOINT ||
+    (isProd ? "" : "https://test-payment.momo.vn/v2/gateway/api/create")
+  ).trim();
+
+  const queryEndpoint = (
+    process.env.MOMO_QUERY_ENDPOINT ||
+    (isProd ? "" : "https://test-payment.momo.vn/v2/gateway/api/query")
+  ).trim();
+
+  if (
+    !partnerCode ||
+    !accessKey ||
+    !secretKey ||
+    !domain ||
+    !createEndpoint ||
+    !queryEndpoint
+  ) {
+    return {
+      ok: false,
+      error: "Cấu hình cổng thanh toán MoMo chưa sẵn sàng.",
+    };
+  }
+
+  if (isProd) {
+    const usesSandboxKey =
+      SANDBOX_TEST_KEYS.has(partnerCode) ||
+      SANDBOX_TEST_KEYS.has(accessKey) ||
+      SANDBOX_TEST_KEYS.has(secretKey);
+    const usesLocalDomain =
+      domain.includes("localhost") || domain.includes("127.0.0.1");
+    const usesSandboxEndpoint =
+      createEndpoint.includes("test-payment.momo.vn") ||
+      queryEndpoint.includes("test-payment.momo.vn");
+
+    if (usesSandboxKey || usesLocalDomain || usesSandboxEndpoint) {
+      return {
+        ok: false,
+        error: "Không cho phép sử dụng cấu hình MoMo Sandbox trong môi trường Production.",
+      };
+    }
+  }
+
+  return {
+    ok: true,
+    config: {
+      partnerCode,
+      accessKey,
+      secretKey,
+      domain,
+      createEndpoint,
+      queryEndpoint,
+    },
+  };
+}
+
+function validateRedirectUrl(
+  redirectUrl: string | undefined,
+  domain: string
+): { ok: true; value: string } | { ok: false; error: string } {
+  if (!redirectUrl || !redirectUrl.trim()) {
+    return { ok: true, value: `${domain}/store?status=success` };
+  }
+
+  const trimmed = redirectUrl.trim();
+  if (
+    trimmed === "hubel://payment-callback" ||
+    trimmed.startsWith("hubel://payment-callback?") ||
+    trimmed.startsWith("hubel://payment-callback/")
+  ) {
+    return { ok: true, value: trimmed };
+  }
+
+  try {
+    const allowedOrigin = new URL(domain).origin;
+    const parsed = new URL(trimmed);
+    if (parsed.origin === allowedOrigin) {
+      return { ok: true, value: parsed.toString() };
+    }
+  } catch {
+    // Fall through to rejection below
+  }
+
+  return { ok: false, error: "Đường dẫn chuyển hướng (redirectUrl) không hợp lệ." };
+}
+
+function isMoMoPendingCode(resultCode: number): boolean {
+  return (
+    resultCode === -1 ||
+    resultCode === 1000 ||
+    resultCode === 7000 ||
+    resultCode === 7002 ||
+    resultCode === 9000
+  );
+}
+
+async function fetchUserUpdatedBalances(userId: string) {
+  return prisma.user.findUnique({
+    where: { id: userId },
+    select: {
+      isPro: true,
+      premiumExpiresAt: true,
+      streakFreezes: true,
+      premiumCoins: true,
+    },
+  });
+}
+
+export interface MoMoOrderCheckData {
+  orderCode: string;
+  status: string;
+  amount: number;
+  type: string;
+  fulfilledNow: boolean;
+  coinsAdded?: number;
+  updatedBalances?: {
+    isPro?: boolean;
+    premiumExpiresAt?: Date | null;
+    streakFreezes?: number;
+    premiumCoins?: number;
+  };
+}
+
+export type MoMoOrderCheckResult =
+  | {
+      success: true;
+      status?: number;
+      fulfilledNow: boolean;
+      message: string;
+      data: MoMoOrderCheckData;
+      error?: undefined;
+    }
+  | {
+      success: false;
+      status?: number;
+      fulfilledNow: false;
+      error: string;
+      message?: undefined;
+      data?: MoMoOrderCheckData;
+    };
+
+async function claimAndFulfillOrder(
+  order: {
+    id: number;
+    orderCode: string;
+    userId: string;
+    amount: number;
+    type: string;
+  },
+  momoTransId?: string
+): Promise<MoMoOrderCheckResult> {
+  const numericAmount = Number(order.amount);
+
+  if (order.type === "VIP") {
+    if (!VIP_DAYS_MAP[numericAmount]) {
+      return {
+        success: false,
+        status: 400,
+        fulfilledNow: false,
+        error: "Số tiền gói VIP trên đơn hàng không hợp lệ.",
+      };
+    }
+  } else if (order.type === "COIN") {
+    if (!COINS_MAP[numericAmount]) {
+      return {
+        success: false,
+        status: 400,
+        fulfilledNow: false,
+        error: "Số tiền gói Ngọc trên đơn hàng không hợp lệ.",
+      };
+    }
+  } else {
+    return {
+      success: false,
+      status: 400,
+      fulfilledNow: false,
+      error: "Loại đơn hàng không được hỗ trợ.",
+    };
+  }
+
+  return prisma.$transaction(async (tx) => {
+    const claim = await tx.order.updateMany({
+      where: { id: order.id, status: "PENDING" },
+      data: {
+        status: "SUCCESS",
+        ...(momoTransId ? { momoTransId } : {}),
+      },
+    });
+
+    if (claim.count === 0) {
+      const latestOrder = await tx.order.findUnique({
+        where: { id: order.id },
+      });
+
+      if (!latestOrder) {
+        return {
+          success: false,
+          status: 404,
+          fulfilledNow: false,
+          error: "Đơn hàng không tồn tại.",
+        };
+      }
+
+      if (latestOrder.status === "SUCCESS") {
+        const currentBalances = await tx.user.findUnique({
+          where: { id: latestOrder.userId },
+          select: {
+            isPro: true,
+            premiumExpiresAt: true,
+            streakFreezes: true,
+            premiumCoins: true,
+          },
+        });
+
+        return {
+          success: true,
+          status: 200,
+          fulfilledNow: false,
+          message: "Đơn hàng đã được thanh toán thành công trước đó.",
+          data: {
+            orderCode: latestOrder.orderCode,
+            status: "SUCCESS",
+            amount: latestOrder.amount,
+            type: latestOrder.type,
+            fulfilledNow: false,
+            updatedBalances: currentBalances ?? {},
+          },
+        };
+      }
+
+      if (latestOrder.status === "FAILED") {
+        return {
+          success: false,
+          status: 400,
+          fulfilledNow: false,
+          error: "Đơn hàng này đã bị hủy hoặc thất bại.",
+          data: {
+            orderCode: latestOrder.orderCode,
+            status: "FAILED",
+            amount: latestOrder.amount,
+            type: latestOrder.type,
+            fulfilledNow: false,
+          },
+        };
+      }
+
+      return {
+        success: true,
+        status: 200,
+        fulfilledNow: false,
+        message: "Đơn hàng đang chờ thanh toán trên MoMo.",
+        data: {
+          orderCode: latestOrder.orderCode,
+          status: "PENDING",
+          amount: latestOrder.amount,
+          type: latestOrder.type,
+          fulfilledNow: false,
+        },
+      };
+    }
+
+    let updatedBalances: Record<string, unknown> = {};
+    let coinsAdded: number | undefined;
+
+    if (order.type === "VIP") {
+      const user = await tx.user.findUnique({
+        where: { id: order.userId },
+        select: { premiumExpiresAt: true },
+      });
+
+      const daysToAdd = VIP_DAYS_MAP[numericAmount];
+      const now = new Date();
+      const currentExpire =
+        user?.premiumExpiresAt && user.premiumExpiresAt > now
+          ? new Date(user.premiumExpiresAt)
+          : now;
+
+      const newExpireDate = new Date(
+        currentExpire.getTime() + daysToAdd * 24 * 60 * 60 * 1000
+      );
+
+      let freezeBonus = 0;
+      if (numericAmount === 249000) freezeBonus = 2;
+      if (numericAmount === 399000) freezeBonus = 5;
+
+      updatedBalances = await tx.user.update({
+        where: { id: order.userId },
+        data: {
+          isPro: true,
+          premiumExpiresAt: newExpireDate,
+          ...(freezeBonus > 0 ? { streakFreezes: { increment: freezeBonus } } : {}),
+        },
+        select: {
+          isPro: true,
+          premiumExpiresAt: true,
+          streakFreezes: true,
+          premiumCoins: true,
+        },
+      });
+    } else if (order.type === "COIN") {
+      const coinsToGive = COINS_MAP[numericAmount];
+      coinsAdded = coinsToGive;
+
+      updatedBalances = await tx.user.update({
+        where: { id: order.userId },
+        data: { premiumCoins: { increment: coinsToGive } },
+        select: {
+          isPro: true,
+          premiumExpiresAt: true,
+          streakFreezes: true,
+          premiumCoins: true,
+        },
+      });
+
+      await tx.coinTransaction.create({
+        data: {
+          userId: order.userId,
+          amount: coinsToGive,
+          currencyType: "PREMIUM",
+          reason: `Nạp ${numericAmount.toLocaleString("vi-VN")}đ qua MoMo`,
+        },
+      });
+    }
+
+    return {
+      success: true,
+      status: 200,
+      fulfilledNow: true,
+      message: "Xác thực đơn hàng thành công! Tài khoản đã được nâng cấp.",
+      data: {
+        orderCode: order.orderCode,
+        status: "SUCCESS",
+        amount: order.amount,
+        type: order.type,
+        fulfilledNow: true,
+        ...(coinsAdded !== undefined ? { coinsAdded } : {}),
+        updatedBalances,
+      },
+    };
+  });
+}
+
 export async function createMoMoPaymentService(
   userId: string,
   data: {
@@ -261,63 +637,72 @@ export async function createMoMoPaymentService(
   }
 ) {
   try {
-    const { type, amount, name, redirectUrl } = data;
-
-    if (!type || !amount) {
-      return { success: false, error: "Thiếu thông tin gói thanh toán." };
+    if (!userId || typeof userId !== "string") {
+      return { success: false, error: "Chưa đăng nhập." };
     }
 
-    // Xác minh giá tiền hợp lệ trên Server để chống giả mạo giá tiền
+    const { type, amount, redirectUrl } = data;
+    const numericAmount = Number(amount);
+
+    if (
+      !type ||
+      !Number.isFinite(numericAmount) ||
+      !Number.isInteger(numericAmount) ||
+      numericAmount <= 0
+    ) {
+      return { success: false, error: "Thông tin gói thanh toán không hợp lệ." };
+    }
+
+    let canonicalAmount: number;
     if (type === "VIP") {
-      const validPlan = VIP_PLANS.find((p) => p.amount === Number(amount));
+      const validPlan = VIP_PLANS.find((p) => p.amount === numericAmount);
       if (!validPlan) {
         return { success: false, error: "Gói VIP không hợp lệ." };
       }
+      canonicalAmount = validPlan.amount;
     } else if (type === "COIN") {
-      const validPkg = COIN_PACKAGES.find((p) => p.amount === Number(amount));
+      const validPkg = COIN_PACKAGES.find((p) => p.amount === numericAmount);
       if (!validPkg) {
         return { success: false, error: "Gói nạp Ngọc không hợp lệ." };
       }
+      canonicalAmount = validPkg.amount;
     } else {
       return { success: false, error: "Loại giao dịch không hỗ trợ." };
     }
 
+    const cfgResult = getMoMoConfig();
+    if (!cfgResult.ok) {
+      return { success: false, error: cfgResult.error };
+    }
+    const cfg = cfgResult.config;
+
+    const redirectCheck = validateRedirectUrl(redirectUrl, cfg.domain);
+    if (!redirectCheck.ok) {
+      return { success: false, error: redirectCheck.error };
+    }
+
     const orderId = `HUBEL_${Date.now()}_${userId.slice(-4)}`;
-    const numAmount = String(amount);
+    const numAmount = String(canonicalAmount);
 
     await prisma.order.create({
       data: {
         orderCode: orderId,
         userId,
-        amount: Number(amount),
+        amount: canonicalAmount,
         type,
         status: "PENDING",
       },
     });
 
-    const partnerCode =
-      process.env.MOMO_PARTNER_CODE && process.env.MOMO_PARTNER_CODE !== "MOMOIQA420180417"
-        ? process.env.MOMO_PARTNER_CODE
-        : "MOMO";
-    const accessKey =
-      process.env.MOMO_ACCESS_KEY && process.env.MOMO_ACCESS_KEY !== "SvDmj2cOTYZmQQ3H"
-        ? process.env.MOMO_ACCESS_KEY
-        : "F8BBA842ECF85";
-    const secretKey =
-      process.env.MOMO_SECRET_KEY && process.env.MOMO_SECRET_KEY !== "PPuDXq1KowPT1ftR8DvlQTHhC03aul17"
-        ? process.env.MOMO_SECRET_KEY
-        : "K951B6PE1waDMi640xX08PD3vg6EkVlz";
-
-    const domain = process.env.NEXTAUTH_URL || "http://localhost:3000";
-    const momoRedirect = redirectUrl || `${domain}/store?status=success`;
-    const ipnUrl = `${domain}/api/momo/callback`;
+    const momoRedirect = redirectCheck.value;
+    const ipnUrl = `${cfg.domain}/api/momo/callback`;
     const requestType = "payWithMethod";
     const extraData = "";
     const orderInfo = "pay with MoMo";
 
     const rawSignature =
       "accessKey=" +
-      accessKey +
+      cfg.accessKey +
       "&amount=" +
       numAmount +
       "&extraData=" +
@@ -329,7 +714,7 @@ export async function createMoMoPaymentService(
       "&orderInfo=" +
       orderInfo +
       "&partnerCode=" +
-      partnerCode +
+      cfg.partnerCode +
       "&redirectUrl=" +
       momoRedirect +
       "&requestId=" +
@@ -338,13 +723,13 @@ export async function createMoMoPaymentService(
       requestType;
 
     const signature = crypto
-      .createHmac("sha256", secretKey)
+      .createHmac("sha256", cfg.secretKey)
       .update(rawSignature)
       .digest("hex");
 
     const requestBody = {
-      partnerCode,
-      accessKey,
+      partnerCode: cfg.partnerCode,
+      accessKey: cfg.accessKey,
       requestId: orderId,
       amount: numAmount,
       orderId,
@@ -357,11 +742,7 @@ export async function createMoMoPaymentService(
       lang: "vi",
     };
 
-    const momoEndpoint =
-      process.env.MOMO_ENDPOINT ||
-      "https://test-payment.momo.vn/v2/gateway/api/create";
-
-    const result = await fetch(momoEndpoint, {
+    const result = await fetch(cfg.createEndpoint, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify(requestBody),
@@ -379,16 +760,16 @@ export async function createMoMoPaymentService(
           qrCodeUrl: momoRes.qrCodeUrl,
         },
       };
-    } else {
-      return {
-        success: false,
-        error: momoRes.message || "Không thể tạo liên kết thanh toán MoMo.",
-      };
     }
-  } catch (error: any) {
+
     return {
       success: false,
-      error: error.message || "Lỗi kết nối cổng thanh toán MoMo.",
+      error: momoRes.message || "Không thể tạo liên kết thanh toán MoMo.",
+    };
+  } catch {
+    return {
+      success: false,
+      error: "Lỗi kết nối cổng thanh toán MoMo.",
     };
   }
 }
@@ -398,34 +779,30 @@ export async function queryMoMoGatewayStatus(orderCode: string): Promise<{
   message: string;
   transId?: number | string;
 }> {
-  const partnerCode =
-    process.env.MOMO_PARTNER_CODE && process.env.MOMO_PARTNER_CODE !== "MOMOIQA420180417"
-      ? process.env.MOMO_PARTNER_CODE
-      : "MOMO";
-  const accessKey =
-    process.env.MOMO_ACCESS_KEY && process.env.MOMO_ACCESS_KEY !== "SvDmj2cOTYZmQQ3H"
-      ? process.env.MOMO_ACCESS_KEY
-      : "F8BBA842ECF85";
-  const secretKey =
-    process.env.MOMO_SECRET_KEY && process.env.MOMO_SECRET_KEY !== "PPuDXq1KowPT1ftR8DvlQTHhC03aul17"
-      ? process.env.MOMO_SECRET_KEY
-      : "K951B6PE1waDMi640xX08PD3vg6EkVlz";
+  const cfgResult = getMoMoConfig();
+  if (!cfgResult.ok) {
+    return {
+      resultCode: -1,
+      message: cfgResult.error,
+    };
+  }
+  const cfg = cfgResult.config;
 
-  const rawSignature = `accessKey=${accessKey}&orderId=${orderCode}&partnerCode=${partnerCode}&requestId=${orderCode}`;
-  const signature = crypto.createHmac("sha256", secretKey).update(rawSignature).digest("hex");
-
-  const queryEndpoint =
-    process.env.MOMO_QUERY_ENDPOINT || "https://test-payment.momo.vn/v2/gateway/api/query";
+  const rawSignature = `accessKey=${cfg.accessKey}&orderId=${orderCode}&partnerCode=${cfg.partnerCode}&requestId=${orderCode}`;
+  const signature = crypto
+    .createHmac("sha256", cfg.secretKey)
+    .update(rawSignature)
+    .digest("hex");
 
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), 6000);
 
   try {
-    const res = await fetch(queryEndpoint, {
+    const res = await fetch(cfg.queryEndpoint, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({
-        partnerCode,
+        partnerCode: cfg.partnerCode,
         requestId: orderCode,
         orderId: orderCode,
         signature,
@@ -433,16 +810,32 @@ export async function queryMoMoGatewayStatus(orderCode: string): Promise<{
       }),
       signal: controller.signal,
     });
+
+    if (!res.ok) {
+      return {
+        resultCode: -1,
+        message: "Cổng truy vấn MoMo tạm thời không phản hồi.",
+      };
+    }
+
     const data = await res.json();
+    const parsedCode = Number(data?.resultCode);
+    if (Number.isNaN(parsedCode)) {
+      return {
+        resultCode: -1,
+        message: "Phản hồi truy vấn MoMo không hợp lệ.",
+      };
+    }
+
     return {
-      resultCode: Number(data.resultCode),
+      resultCode: parsedCode,
       message: data.message || "",
       transId: data.transId,
     };
-  } catch (err: any) {
+  } catch {
     return {
       resultCode: -1,
-      message: err.message || "Lỗi kết nối cổng truy vấn MoMo.",
+      message: "Lỗi kết nối cổng truy vấn MoMo.",
     };
   } finally {
     clearTimeout(timer);
@@ -453,11 +846,20 @@ export async function checkMoMoPaymentStatusService(
   orderId: string,
   userId?: string,
   options?: { testBypassMoMoQuery?: boolean }
-) {
+): Promise<MoMoOrderCheckResult> {
   try {
+    const cleanOrderCode = typeof orderId === "string" ? orderId.trim() : "";
+    if (!cleanOrderCode) {
+      return {
+        success: false,
+        fulfilledNow: false,
+        error: "Mã đơn hàng không hợp lệ.",
+      };
+    }
+
     const order = await prisma.order.findFirst({
       where: {
-        orderCode: orderId,
+        orderCode: cleanOrderCode,
         ...(userId ? { userId } : {}),
       },
     });
@@ -465,19 +867,24 @@ export async function checkMoMoPaymentStatusService(
     if (!order) {
       return {
         success: false,
+        fulfilledNow: false,
         error: "Đơn hàng không tồn tại hoặc không thuộc quyền sở hữu.",
       };
     }
 
     if (order.status === "SUCCESS") {
+      const currentBalances = await fetchUserUpdatedBalances(order.userId);
       return {
         success: true,
+        fulfilledNow: false,
         message: "Đơn hàng đã được thanh toán thành công trước đó.",
         data: {
           orderCode: order.orderCode,
           status: "SUCCESS",
           amount: order.amount,
           type: order.type,
+          fulfilledNow: false,
+          updatedBalances: currentBalances ?? {},
         },
       };
     }
@@ -485,20 +892,57 @@ export async function checkMoMoPaymentStatusService(
     if (order.status === "FAILED") {
       return {
         success: false,
+        fulfilledNow: false,
         error: "Đơn hàng này đã bị hủy hoặc thất bại.",
+        data: {
+          orderCode: order.orderCode,
+          status: "FAILED",
+          amount: order.amount,
+          type: order.type,
+          fulfilledNow: false,
+        },
       };
     }
 
     // Kiểm tra đơn hàng hết hạn (24 giờ)
     const orderAgeMs = Date.now() - new Date(order.createdAt).getTime();
     if (orderAgeMs > 24 * 60 * 60 * 1000) {
-      await prisma.order.update({
-        where: { id: order.id },
+      const failClaim = await prisma.order.updateMany({
+        where: { id: order.id, status: "PENDING" },
         data: { status: "FAILED" },
       });
+
+      if (failClaim.count === 0) {
+        const latest = await prisma.order.findUnique({ where: { id: order.id } });
+        if (latest?.status === "SUCCESS") {
+          const currentBalances = await fetchUserUpdatedBalances(latest.userId);
+          return {
+            success: true,
+            fulfilledNow: false,
+            message: "Đơn hàng đã được thanh toán thành công trước đó.",
+            data: {
+              orderCode: latest.orderCode,
+              status: "SUCCESS",
+              amount: latest.amount,
+              type: latest.type,
+              fulfilledNow: false,
+              updatedBalances: currentBalances ?? {},
+            },
+          };
+        }
+      }
+
       return {
         success: false,
+        fulfilledNow: false,
         error: "Đơn hàng đã hết thời gian hiệu lực (hết hạn 24 giờ).",
+        data: {
+          orderCode: order.orderCode,
+          status: "FAILED",
+          amount: order.amount,
+          type: order.type,
+          fulfilledNow: false,
+        },
       };
     }
 
@@ -506,26 +950,68 @@ export async function checkMoMoPaymentStatusService(
     let isPaymentVerified = false;
     let momoTransId: string | undefined;
 
-    if (options?.testBypassMoMoQuery) {
+    if (
+      options?.testBypassMoMoQuery &&
+      process.env.NODE_ENV !== "production"
+    ) {
       isPaymentVerified = true;
     } else {
       const momoStatus = await queryMoMoGatewayStatus(order.orderCode);
       if (momoStatus.resultCode === 0) {
         isPaymentVerified = true;
         momoTransId = momoStatus.transId ? String(momoStatus.transId) : undefined;
-      } else if (momoStatus.resultCode === 1000) {
+      } else if (isMoMoPendingCode(momoStatus.resultCode)) {
         return {
-          success: false,
-          error: "Giao dịch đang chờ thanh toán trên cổng MoMo. Vui lòng hoàn tất thanh toán.",
+          success: true,
+          fulfilledNow: false,
+          message: "Đơn hàng đang chờ thanh toán trên MoMo.",
+          data: {
+            orderCode: order.orderCode,
+            status: "PENDING",
+            amount: order.amount,
+            type: order.type,
+            fulfilledNow: false,
+          },
         };
       } else {
-        await prisma.order.update({
-          where: { id: order.id },
+        const failClaim = await prisma.order.updateMany({
+          where: { id: order.id, status: "PENDING" },
           data: { status: "FAILED" },
         });
+
+        if (failClaim.count === 0) {
+          const latest = await prisma.order.findUnique({ where: { id: order.id } });
+          if (latest?.status === "SUCCESS") {
+            const currentBalances = await fetchUserUpdatedBalances(latest.userId);
+            return {
+              success: true,
+              fulfilledNow: false,
+              message: "Đơn hàng đã được thanh toán thành công trước đó.",
+              data: {
+                orderCode: latest.orderCode,
+                status: "SUCCESS",
+                amount: latest.amount,
+                type: latest.type,
+                fulfilledNow: false,
+                updatedBalances: currentBalances ?? {},
+              },
+            };
+          }
+        }
+
         return {
           success: false,
-          error: momoStatus.message || "Giao dịch không thành công hoặc đã bị người dùng hủy.",
+          fulfilledNow: false,
+          error:
+            momoStatus.message ||
+            "Giao dịch không thành công hoặc đã bị người dùng hủy.",
+          data: {
+            orderCode: order.orderCode,
+            status: "FAILED",
+            amount: order.amount,
+            type: order.type,
+            fulfilledNow: false,
+          },
         };
       }
     }
@@ -533,115 +1019,29 @@ export async function checkMoMoPaymentStatusService(
     if (!isPaymentVerified) {
       return {
         success: false,
+        fulfilledNow: false,
         error: "Giao dịch chưa được xác nhận bởi cổng thanh toán MoMo.",
       };
     }
 
-    return await prisma.$transaction(async (tx) => {
-      // Optimistic locking on status to avoid double fulfillment
-      const updateCount = await tx.order.updateMany({
-        where: { id: order.id, status: "PENDING" },
-        data: {
-          status: "SUCCESS",
-          ...(momoTransId ? { momoTransId } : {}),
-        },
-      });
-
-      if (updateCount.count === 0) {
-        return {
-          success: true,
-          message: "Đơn hàng đã được xử lý thành công trước đó.",
-          data: {
-            orderCode: order.orderCode,
-            status: "SUCCESS",
-            amount: order.amount,
-            type: order.type,
-          },
-        };
-      }
-
-      let updatedBalances: any = {};
-
-      if (order.type === "VIP") {
-        const user = await tx.user.findUnique({
-          where: { id: order.userId },
-          select: { premiumExpiresAt: true },
-        });
-
-        const daysToAdd = VIP_DAYS_MAP[Number(order.amount)] || 30;
-        const now = new Date();
-        const currentExpire =
-          user?.premiumExpiresAt && user.premiumExpiresAt > now
-            ? new Date(user.premiumExpiresAt)
-            : now;
-
-        const newExpireDate = new Date(
-          currentExpire.getTime() + daysToAdd * 24 * 60 * 60 * 1000
-        );
-
-        let freezeBonus = 0;
-        if (order.amount === 249000) freezeBonus = 2;
-        if (order.amount === 399000) freezeBonus = 5;
-
-        const updated = await tx.user.update({
-          where: { id: order.userId },
-          data: {
-            isPro: true,
-            premiumExpiresAt: newExpireDate,
-            ...(freezeBonus > 0 ? { streakFreezes: { increment: freezeBonus } } : {}),
-          },
-          select: {
-            isPro: true,
-            premiumExpiresAt: true,
-            streakFreezes: true,
-          },
-        });
-        updatedBalances = updated;
-      } else if (order.type === "COIN") {
-        let coinsToGive = COINS_MAP[Number(order.amount)] || Number(order.amount) / 100;
-
-        const updated = await tx.user.update({
-          where: { id: order.userId },
-          data: { premiumCoins: { increment: coinsToGive } },
-          select: {
-            premiumCoins: true,
-          },
-        });
-
-        await tx.coinTransaction.create({
-          data: {
-            userId: order.userId,
-            amount: coinsToGive,
-            currencyType: "PREMIUM",
-            reason: `Nạp ${order.amount.toLocaleString("vi-VN")}đ qua MoMo`,
-          },
-        });
-
-        updatedBalances = updated;
-      }
-
-      return {
-        success: true,
-        message: "Xác thực đơn hàng thành công! Tài khoản đã được nâng cấp.",
-        data: {
-          orderCode: order.orderCode,
-          status: "SUCCESS",
-          amount: order.amount,
-          type: order.type,
-          updatedBalances,
-        },
-      };
-    });
-  } catch (error: any) {
+    return await claimAndFulfillOrder(order, momoTransId);
+  } catch {
     return {
       success: false,
-      error: error.message || "Lỗi xử lý đối soát trạng thái đơn hàng.",
+      fulfilledNow: false,
+      error: "Lỗi xử lý đối soát trạng thái đơn hàng.",
     };
   }
 }
 
-export async function processMoMoIpnCallbackService(body: any) {
+export async function processMoMoIpnCallbackService(body: Record<string, unknown>) {
   try {
+    const cfgResult = getMoMoConfig();
+    if (!cfgResult.ok) {
+      return { success: false, status: 500, error: cfgResult.error };
+    }
+    const cfg = cfgResult.config;
+
     const {
       partnerCode,
       orderId,
@@ -656,103 +1056,129 @@ export async function processMoMoIpnCallbackService(body: any) {
       responseTime,
       extraData,
       signature,
-    } = body;
+    } = body ?? {};
 
-    const secretKey =
-      process.env.MOMO_SECRET_KEY && process.env.MOMO_SECRET_KEY !== "PPuDXq1KowPT1ftR8DvlQTHhC03aul17"
-        ? process.env.MOMO_SECRET_KEY
-        : "K951B6PE1waDMi640xX08PD3vg6EkVlz";
-    const accessKey =
-      process.env.MOMO_ACCESS_KEY && process.env.MOMO_ACCESS_KEY !== "SvDmj2cOTYZmQQ3H"
-        ? process.env.MOMO_ACCESS_KEY
-        : "F8BBA842ECF85";
+    if (typeof signature !== "string" || !signature.trim() || typeof orderId !== "string" || !orderId.trim()) {
+      return { success: false, status: 400, error: "Thiếu dữ liệu xác thực MoMo IPN" };
+    }
 
-    const rawSignature = `accessKey=${accessKey}&amount=${amount}&extraData=${extraData}&message=${message}&orderId=${orderId}&orderInfo=${orderInfo}&orderType=${orderType}&partnerCode=${partnerCode}&payType=${payType}&requestId=${requestId}&responseTime=${responseTime}&resultCode=${resultCode}&transId=${transId}`;
-    const checkSignature = crypto.createHmac("sha256", secretKey).update(rawSignature).digest("hex");
+    const rawSignature = `accessKey=${cfg.accessKey}&amount=${amount}&extraData=${extraData}&message=${message}&orderId=${orderId}&orderInfo=${orderInfo}&orderType=${orderType}&partnerCode=${partnerCode}&payType=${payType}&requestId=${requestId}&responseTime=${responseTime}&resultCode=${resultCode}&transId=${transId}`;
+    const checkSignature = crypto
+      .createHmac("sha256", cfg.secretKey)
+      .update(rawSignature)
+      .digest("hex");
+
+    const sigBuf = Buffer.from(signature, "utf8");
+    const checkBuf = Buffer.from(checkSignature, "utf8");
 
     if (
-      !signature ||
-      signature.length !== checkSignature.length ||
-      !crypto.timingSafeEqual(Buffer.from(signature), Buffer.from(checkSignature))
+      sigBuf.length !== checkBuf.length ||
+      !crypto.timingSafeEqual(sigBuf, checkBuf)
     ) {
       return { success: false, status: 400, error: "Sai chữ ký bảo mật MoMo" };
     }
 
-    const order = await prisma.order.findFirst({ where: { orderCode: orderId } });
+    const order = await prisma.order.findFirst({
+      where: { orderCode: orderId.trim() },
+    });
     if (!order) {
       return { success: false, status: 404, error: "Đơn hàng không tồn tại" };
     }
 
-    // Idempotency: duplicate callback does not double credit
+    if (Number(amount) !== Number(order.amount)) {
+      return {
+        success: false,
+        status: 400,
+        error: "Số tiền thanh toán IPN không khớp với đơn hàng",
+      };
+    }
+
     if (order.status === "SUCCESS") {
-      return { success: true, status: 200, message: "Đơn hàng đã được ghi nhận trước đó" };
+      return {
+        success: true,
+        status: 200,
+        fulfilledNow: false,
+        message: "Đơn hàng đã được ghi nhận trước đó",
+      };
     }
 
-    if (Number(resultCode) === 0) {
-      return await prisma.$transaction(async (tx) => {
-        const updateResult = await tx.order.updateMany({
-          where: { id: order.id, status: "PENDING" },
-          data: { status: "SUCCESS", momoTransId: transId ? String(transId) : null },
-        });
+    const parsedCode = Number(resultCode);
 
-        if (updateResult.count === 0) {
-          return { success: true, status: 200, message: "Đơn hàng đã được xử lý" };
-        }
-
-        if (order.type === "VIP") {
-          const user = await tx.user.findUnique({
-            where: { id: order.userId },
-            select: { premiumExpiresAt: true },
-          });
-
-          const days = VIP_DAYS_MAP[Number(order.amount)] || 30;
-          const now = new Date();
-          const currentExpire =
-            user?.premiumExpiresAt && user.premiumExpiresAt > now
-              ? new Date(user.premiumExpiresAt)
-              : now;
-          const expireDate = new Date(currentExpire.getTime() + days * 24 * 60 * 60 * 1000);
-
-          let freezeBonus = 0;
-          if (order.amount === 249000) freezeBonus = 2;
-          if (order.amount === 399000) freezeBonus = 5;
-
-          await tx.user.update({
-            where: { id: order.userId },
-            data: {
-              isPro: true,
-              premiumExpiresAt: expireDate,
-              ...(freezeBonus > 0 ? { streakFreezes: { increment: freezeBonus } } : {}),
-            },
-          });
-        } else if (order.type === "COIN") {
-          const coinsToGive = COINS_MAP[Number(order.amount)] || Number(order.amount) / 100;
-          await tx.user.update({
-            where: { id: order.userId },
-            data: { premiumCoins: { increment: coinsToGive } },
-          });
-
-          await tx.coinTransaction.create({
-            data: {
-              userId: order.userId,
-              amount: coinsToGive,
-              currencyType: "PREMIUM",
-              reason: `Nạp ${order.amount.toLocaleString("vi-VN")}đ qua MoMo`,
-            },
-          });
-        }
-
-        return { success: true, status: 200, message: "Xử lý IPN thành công" };
-      });
-    } else {
-      await prisma.order.update({
-        where: { id: order.id },
-        data: { status: "FAILED" },
-      });
-      return { success: true, status: 200, message: "Đã cập nhật trạng thái thất bại" };
+    if (parsedCode === 0) {
+      const fulfilled = await claimAndFulfillOrder(
+        order,
+        transId ? String(transId) : undefined
+      );
+      return {
+        success: fulfilled.success,
+        status: fulfilled.status ?? (fulfilled.success ? 200 : 400),
+        fulfilledNow: fulfilled.fulfilledNow,
+        message: fulfilled.message,
+        error: fulfilled.error,
+        data: fulfilled.data,
+      };
     }
-  } catch (err: any) {
-    return { success: false, status: 500, error: err.message || "Lỗi xử lý IPN" };
+
+    if (isMoMoPendingCode(parsedCode)) {
+      return {
+        success: true,
+        status: 200,
+        fulfilledNow: false,
+        message: "Đơn hàng đang chờ xử lý trên MoMo",
+      };
+    }
+
+    // Xác minh lại 1 lần với MoMo Gateway trước khi kết luận FAILED (chống race với polling/IPN chậm)
+    const recheck = await queryMoMoGatewayStatus(order.orderCode);
+    if (recheck.resultCode === 0) {
+      const fulfilled = await claimAndFulfillOrder(
+        order,
+        recheck.transId ? String(recheck.transId) : undefined
+      );
+      return {
+        success: fulfilled.success,
+        status: fulfilled.status ?? (fulfilled.success ? 200 : 400),
+        fulfilledNow: fulfilled.fulfilledNow,
+        message: fulfilled.message,
+        error: fulfilled.error,
+        data: fulfilled.data,
+      };
+    }
+
+    if (isMoMoPendingCode(recheck.resultCode)) {
+      return {
+        success: true,
+        status: 200,
+        fulfilledNow: false,
+        message: "Chưa xác định kết quả cuối cùng từ MoMo, giữ trạng thái PENDING",
+      };
+    }
+
+    const failClaim = await prisma.order.updateMany({
+      where: { id: order.id, status: "PENDING" },
+      data: { status: "FAILED" },
+    });
+
+    if (failClaim.count === 0) {
+      const latest = await prisma.order.findUnique({ where: { id: order.id } });
+      if (latest?.status === "SUCCESS") {
+        return {
+          success: true,
+          status: 200,
+          fulfilledNow: false,
+          message: "Đơn hàng đã được ghi nhận thành công trước đó",
+        };
+      }
+    }
+
+    return {
+      success: true,
+      status: 200,
+      fulfilledNow: false,
+      message: "Đã cập nhật trạng thái thất bại",
+    };
+  } catch {
+    return { success: false, status: 500, error: "Lỗi xử lý IPN" };
   }
 }
 

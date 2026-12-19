@@ -1,9 +1,9 @@
 import { NextResponse } from "next/server";
-import { authenticateApiRequest } from "@/lib/api-auth";
+import { authenticateActiveApiRequest } from "@/lib/api-auth";
 import { sendMessageService } from "@/services/chat.service";
 
 export async function POST(req: Request) {
-  const auth = authenticateApiRequest(req);
+  const auth = await authenticateActiveApiRequest(req);
   if (auth.errorResponse) return auth.errorResponse;
 
   try {

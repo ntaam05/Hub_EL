@@ -15,6 +15,7 @@ import '../widgets/review_history_sheet.dart';
 import '../widgets/wiki_manager_card_item.dart';
 import 'wiki_study_screen.dart';
 import 'package:hub_el_mobile/features/gacha/presentation/screens/gacha_screen.dart';
+import 'package:hub_el_mobile/features/vocabulary/presentation/screens/vocabulary_screen.dart';
 
 class WikiManagerScreen extends StatefulWidget {
   final bool showAppBar;
@@ -106,10 +107,9 @@ class _WikiManagerScreenState extends State<WikiManagerScreen> {
                       Expanded(
                         child: OutlinedButton.icon(
                           onPressed: () {
-                            ScaffoldMessenger.of(context).showSnackBar(
-                              const SnackBar(
-                                content: Text('Tính năng Kho Từ Vựng sẽ được mở ở các bước tiếp theo!'),
-                                duration: Duration(seconds: 2),
+                            Navigator.of(context).push(
+                              MaterialPageRoute(
+                                builder: (_) => const VocabularyScreen(),
                               ),
                             );
                           },

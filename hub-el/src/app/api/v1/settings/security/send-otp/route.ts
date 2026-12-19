@@ -1,12 +1,12 @@
 // src/app/api/v1/settings/security/send-otp/route.ts
 import { NextResponse } from "next/server";
-import { authenticateApiRequest } from "@/lib/api-auth";
+import { authenticateActiveApiRequest } from "@/lib/api-auth";
 import { sendSecurityOtpService } from "@/services/settings.service";
 import { prisma } from "@/lib/prisma";
 
 export async function POST(req: Request) {
   try {
-    const auth = authenticateApiRequest(req);
+    const auth = await authenticateActiveApiRequest(req);
     if (auth.errorResponse) return auth.errorResponse;
 
     // Lấy email chính chủ từ tài khoản đã xác thực bằng JWT
@@ -22,7 +22,22 @@ export async function POST(req: Request) {
       );
     }
 
-    const res = await sendSecurityOtpService(user.email);
+    let purpose: "security" | "delete_account" = "security";
+    try {
+      const parsed = await req.json();
+      if (
+        parsed &&
+        typeof parsed === "object" &&
+        !Array.isArray(parsed) &&
+        (parsed as { purpose?: unknown }).purpose === "delete_account"
+      ) {
+        purpose = "delete_account";
+      }
+    } catch {
+      purpose = "security";
+    }
+
+    const res = await sendSecurityOtpService(user.email, purpose);
     if (!res.success) {
       return NextResponse.json({ success: false, error: res.error }, { status: 400 });
     }

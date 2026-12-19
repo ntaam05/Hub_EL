@@ -7,6 +7,7 @@ class GachaCardModel extends GachaCardEntity {
     required super.rarity,
     super.imageUrl,
     super.wikiUrl,
+    super.contentText,
     super.awakenedStars,
     super.totalStars,
     super.isNew,
@@ -22,6 +23,7 @@ class GachaCardModel extends GachaCardEntity {
       rarity: json['rarity']?.toString().toUpperCase() ?? 'N',
       imageUrl: json['imageUrl']?.toString(),
       wikiUrl: json['wikiUrl']?.toString(),
+      contentText: json['contentText']?.toString(),
       awakenedStars: json['awakenedStars'] is int
           ? json['awakenedStars'] as int
           : int.tryParse(json['awakenedStars']?.toString() ?? '0') ?? 0,
@@ -42,6 +44,7 @@ class GachaCardModel extends GachaCardEntity {
       'rarity': rarity,
       'imageUrl': imageUrl,
       'wikiUrl': wikiUrl,
+      'contentText': contentText,
       'awakenedStars': awakenedStars,
       'totalStars': totalStars,
       'isNew': isNew,

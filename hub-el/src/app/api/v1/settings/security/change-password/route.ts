@@ -1,11 +1,11 @@
 // src/app/api/v1/settings/security/change-password/route.ts
 import { NextResponse } from "next/server";
-import { authenticateApiRequest } from "@/lib/api-auth";
+import { authenticateActiveApiRequest } from "@/lib/api-auth";
 import { changePasswordService } from "@/services/settings.service";
 
 export async function POST(req: Request) {
   try {
-    const auth = authenticateApiRequest(req);
+    const auth = await authenticateActiveApiRequest(req);
     if (auth.errorResponse) return auth.errorResponse;
 
     const body = await req.json();

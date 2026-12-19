@@ -1,49 +1,22 @@
 import { NextResponse } from "next/server";
-import { verifyToken } from "@/lib/jwt";
-import { getDashboardDataAction } from "@/actions/user/learning";
-import { getRecommendedDashboardVideosAction } from "@/actions/video/video";
-import { getFavoriteVideosAction } from "@/actions/video/favorite";
+import { authenticateActiveApiRequest } from "@/lib/api-auth";
+import { getDashboardDataService } from "@/services/learning.service";
+import {
+  getFavoriteVideosService,
+  getRecommendedDashboardVideosService,
+} from "@/services/video-actions.service";
 
 export async function GET(req: Request) {
   try {
-    const authHeader = req.headers.get("authorization");
-    if (!authHeader || !authHeader.startsWith("Bearer ")) {
-      return NextResponse.json(
-        {
-          success: false,
-          error: {
-            code: "UNAUTHORIZED",
-            message: "Thiếu Bearer Token trong Authorization Header!",
-          },
-        },
-        { status: 401 }
-      );
-    }
-
-    const token = authHeader.substring(7).trim();
-    let decoded: any;
-    try {
-      decoded = verifyToken(token);
-    } catch (err: any) {
-      return NextResponse.json(
-        {
-          success: false,
-          error: {
-            code: err.message === "TOKEN_EXPIRED" ? "TOKEN_EXPIRED" : "INVALID_TOKEN",
-            message: err.message === "TOKEN_EXPIRED" ? "Phiên đăng nhập đã hết hạn!" : "Token xác thực không hợp lệ!",
-          },
-        },
-        { status: 401 }
-      );
-    }
-
-    const userId = decoded.id;
+    const auth = await authenticateActiveApiRequest(req);
+    if (auth.errorResponse) return auth.errorResponse;
+    const userId = auth.userId;
 
     // Lấy song song dữ liệu Dashboard, Video Đề Xuất và Video Yêu Thích
     const [dashboardRes, recommendedRes, favoriteRes] = await Promise.all([
-      getDashboardDataAction(userId),
-      getRecommendedDashboardVideosAction(userId),
-      getFavoriteVideosAction(userId),
+      getDashboardDataService(userId),
+      getRecommendedDashboardVideosService(userId),
+      getFavoriteVideosService(userId),
     ]);
 
     if (!dashboardRes.success) {

@@ -14,15 +14,26 @@ class FriendRequestModel extends FriendRequestEntity {
 
   factory FriendRequestModel.fromJson(Map<String, dynamic> json, {required bool isIncoming}) {
     final int id = (json['id'] is num) ? (json['id'] as num).toInt() : 0;
-    final userMap = isIncoming
-        ? (json['sender'] as Map<String, dynamic>?)
-        : (json['receiver'] as Map<String, dynamic>?);
+    final rawNested = isIncoming ? json['sender'] : json['receiver'];
+    final Map<String, dynamic>? userMap =
+        rawNested is Map ? Map<String, dynamic>.from(rawNested) : null;
 
-    final userId = userMap?['id']?.toString() ?? '';
-    final name = userMap?['name']?.toString() ?? 'Người dùng';
-    final username = userMap?['username']?.toString();
-    final image = userMap?['image']?.toString() ?? userMap?['avatar']?.toString();
-    final level = (userMap?['level'] is num) ? (userMap!['level'] as num).toInt() : 1;
+    final userId = userMap?['id']?.toString() ??
+        (isIncoming ? json['senderId'] : json['receiverId'])?.toString() ??
+        json['userId']?.toString() ??
+        json['senderId']?.toString() ??
+        json['receiverId']?.toString() ??
+        '';
+    final name = userMap?['name']?.toString() ?? json['name']?.toString() ?? 'Người dùng';
+    final username = userMap?['username']?.toString() ?? json['username']?.toString();
+    final image = userMap?['displayAvatar']?.toString() ??
+        userMap?['avatar']?.toString() ??
+        userMap?['image']?.toString() ??
+        json['displayAvatar']?.toString() ??
+        json['avatar']?.toString() ??
+        json['image']?.toString();
+    final rawLevel = userMap?['level'] ?? json['level'];
+    final level = (rawLevel is num) ? rawLevel.toInt() : 1;
 
     DateTime? createdAt;
     if (json['createdAt'] != null) {

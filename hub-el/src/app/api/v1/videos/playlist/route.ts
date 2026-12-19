@@ -1,11 +1,12 @@
 import { NextResponse } from "next/server";
-import { authenticateApiRequest } from "@/lib/api-auth";
-import { getPlaylistItemsAction } from "@/actions/video/video";
+import { authenticateActiveApiRequest } from "@/lib/api-auth";
+import { getPlaylistItemsService } from "@/services/video-actions.service";
+import { calculatePlaylistMetrics } from "@/services/learning.service";
 import { prisma } from "@/lib/prisma";
 
 export async function GET(req: Request) {
   try {
-    const auth = authenticateApiRequest(req);
+    const auth = await authenticateActiveApiRequest(req);
     if (auth.errorResponse) return auth.errorResponse;
 
     const url = new URL(req.url);
@@ -26,7 +27,7 @@ export async function GET(req: Request) {
     }
 
     // 1. Lấy danh sách video từ YouTube API hoặc Cache
-    const itemsRes = await getPlaylistItemsAction(playlistId, pageToken);
+    const itemsRes = await getPlaylistItemsService(playlistId, pageToken);
     const items = itemsRes.success && itemsRes.data?.items ? itemsRes.data.items : [];
     const nextPageToken = itemsRes.success ? (itemsRes.data?.nextPageToken || null) : null;
 
@@ -55,36 +56,36 @@ export async function GET(req: Request) {
       }));
     }
 
-    // 3. Lấy điểm số và tiến độ khóa học nếu đã lưu
+    // 3. Lấy điểm số và tiến độ khóa học chuẩn hóa theo learning.service.ts
     let videoScore = 0;
+    let videoScore50 = 0;
     let summaryScore = favorite?.summaryScore || 0;
+    let summaryScore50 = Math.round(summaryScore * 0.5);
+    let finalScore = 0;
     let grade = "Chưa đạt";
-    let isCompleted = favorite?.isCompleted || false;
+    let isCompleted = false;
 
     if (favorite) {
-      const idsArray = favorite.videoIds ? favorite.videoIds.split(",").map((s) => s.trim()).filter(Boolean) : [];
-      const totalVids = favorite.totalVideos || idsArray.length || 1;
-
       const quizAttempts = await prisma.quizAttempt.findMany({
         where: { userId: auth.userId },
         include: { video: true },
         orderBy: { createdAt: "desc" },
       });
 
-      idsArray.forEach((id: string) => {
-        const latestAttempt = quizAttempts.find((attempt) =>
-          (attempt.video?.youtubeUrl || "").includes(id)
-        );
-        if (latestAttempt && latestAttempt.totalQuizzes > 0) {
-          videoScore += (latestAttempt.correctCount / latestAttempt.totalQuizzes) * (50 / totalVids);
-        }
+      const metrics = calculatePlaylistMetrics({
+        videoIds: favorite.videoIds,
+        totalVideos: favorite.totalVideos,
+        summaryScore: favorite.summaryScore,
+        quizAttempts,
       });
 
-      videoScore = Math.round(videoScore);
-      const finalScore = Math.min(100, Math.round(videoScore + (summaryScore * 0.5)));
-      if (finalScore >= 80) grade = "Xuất sắc";
-      else if (finalScore >= 65) grade = "Giỏi";
-      else if (finalScore >= 50) grade = "Khá";
+      videoScore = metrics.videoScore100;
+      videoScore50 = metrics.videoScore50;
+      summaryScore = metrics.summaryScore100;
+      summaryScore50 = metrics.summaryScore50;
+      finalScore = metrics.finalScore;
+      grade = metrics.grade;
+      isCompleted = metrics.isCompleted;
     }
 
     return NextResponse.json({
@@ -97,7 +98,12 @@ export async function GET(req: Request) {
         totalVideos: favorite?.totalVideos || finalItems.length,
         isFavorited,
         videoScore,
+        videoScore100: videoScore,
+        videoScore50,
         summaryScore,
+        summaryScore100: summaryScore,
+        summaryScore50,
+        finalScore,
         grade,
         isCompleted,
         items: finalItems,

@@ -1,5 +1,6 @@
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:google_sign_in/google_sign_in.dart';
 import 'package:hub_el_mobile/core/network/api_result.dart';
 import 'package:hub_el_mobile/core/storage/token_storage_service.dart';
 import 'package:hub_el_mobile/features/authentication/data/datasources/auth_remote_data_source.dart';
@@ -23,6 +24,9 @@ class FakeAuthRemoteDataSource implements IAuthRemoteDataSource {
   bool emailExists = false;
   bool isOtpInvalid = false;
   bool isOtpExpired = false;
+  bool shouldFailGoogleToken = false;
+  int googleSignInCallCount = 0;
+  String? lastGoogleIdToken;
 
   UserModel sampleUser = const UserModel(
     id: 'user_123',
@@ -158,11 +162,17 @@ class FakeAuthRemoteDataSource implements IAuthRemoteDataSource {
 
   @override
   Future<ApiResult<AuthModel>> googleSignIn({
-    required String email,
-    String? name,
-    String? image,
-    String? idToken,
+    required String idToken,
   }) async {
+    googleSignInCallCount++;
+    lastGoogleIdToken = idToken;
+    if (shouldFailGoogleToken || idToken.trim().isEmpty || idToken == 'invalid_token') {
+      return const ApiFailure<AuthModel>(
+        message: 'Google ID token không hợp lệ hoặc đã hết hạn.',
+        statusCode: 401,
+        code: 'INVALID_GOOGLE_TOKEN',
+      );
+    }
     return ApiSuccess<AuthModel>(
       AuthModel(
         user: sampleUser,
@@ -173,7 +183,7 @@ class FakeAuthRemoteDataSource implements IAuthRemoteDataSource {
   }
 
   @override
-  Future<ApiResult<void>> logout() async {
+  Future<ApiResult<void>> logout({String? refreshToken}) async {
     return const ApiSuccess<void>(null, message: 'Đăng xuất thành công.');
   }
 
@@ -517,5 +527,144 @@ void main() {
       );
     });
   });
+
+  group('ISS-02: Google Sign-In ID Token Security Scenarios', () {
+    test('17. Google Sign-In thiếu idToken (null) -> Phát AuthFailure và không gọi API', () async {
+      final fakeGoogleSignIn = _FakeGoogleSignIn(
+        account: _FakeGoogleSignInAccount(idToken: null),
+      );
+      final bloc = AuthBloc(
+        loginUseCase: LoginUseCase(authRepo),
+        registerUseCase: RegisterUseCase(authRepo),
+        checkAuthStatusUseCase: CheckAuthStatusUseCase(authRepo),
+        logoutUseCase: LogoutUseCase(authRepo),
+        forgotPasswordUseCase: ForgotPasswordUseCase(authRepo),
+        verifyResetPasswordUseCase: VerifyResetPasswordUseCase(authRepo),
+        googleSignInUseCase: GoogleSignInUseCase(authRepo),
+        googleSignIn: fakeGoogleSignIn,
+      );
+
+      bloc.add(const AuthGoogleSignInRequested());
+
+      await expectLater(
+        bloc.stream,
+        emitsInOrder([
+          isA<AuthLoading>(),
+          predicate<AuthFailure>((state) => state.code == 'GOOGLE_ID_TOKEN_MISSING'),
+        ]),
+      );
+      expect(fakeRemote.googleSignInCallCount, 0);
+      await bloc.close();
+    });
+
+    test('18. Google Sign-In hợp lệ -> Gửi idToken và phát Authenticated', () async {
+      final fakeGoogleSignIn = _FakeGoogleSignIn(
+        account: _FakeGoogleSignInAccount(idToken: 'valid_google_id_token'),
+      );
+      final bloc = AuthBloc(
+        loginUseCase: LoginUseCase(authRepo),
+        registerUseCase: RegisterUseCase(authRepo),
+        checkAuthStatusUseCase: CheckAuthStatusUseCase(authRepo),
+        logoutUseCase: LogoutUseCase(authRepo),
+        forgotPasswordUseCase: ForgotPasswordUseCase(authRepo),
+        verifyResetPasswordUseCase: VerifyResetPasswordUseCase(authRepo),
+        googleSignInUseCase: GoogleSignInUseCase(authRepo),
+        googleSignIn: fakeGoogleSignIn,
+      );
+
+      bloc.add(const AuthGoogleSignInRequested());
+
+      await expectLater(
+        bloc.stream,
+        emitsInOrder([
+          isA<AuthLoading>(),
+          isA<Authenticated>(),
+        ]),
+      );
+      expect(fakeRemote.googleSignInCallCount, 1);
+      expect(fakeRemote.lastGoogleIdToken, 'valid_google_id_token');
+      await bloc.close();
+    });
+
+    test('19. Backend từ chối idToken không hợp lệ -> Phát AuthFailure INVALID_GOOGLE_TOKEN', () async {
+      fakeRemote.shouldFailGoogleToken = true;
+      final fakeGoogleSignIn = _FakeGoogleSignIn(
+        account: _FakeGoogleSignInAccount(idToken: 'forged_or_expired_token'),
+      );
+      final bloc = AuthBloc(
+        loginUseCase: LoginUseCase(authRepo),
+        registerUseCase: RegisterUseCase(authRepo),
+        checkAuthStatusUseCase: CheckAuthStatusUseCase(authRepo),
+        logoutUseCase: LogoutUseCase(authRepo),
+        forgotPasswordUseCase: ForgotPasswordUseCase(authRepo),
+        verifyResetPasswordUseCase: VerifyResetPasswordUseCase(authRepo),
+        googleSignInUseCase: GoogleSignInUseCase(authRepo),
+        googleSignIn: fakeGoogleSignIn,
+      );
+
+      bloc.add(const AuthGoogleSignInRequested());
+
+      await expectLater(
+        bloc.stream,
+        emitsInOrder([
+          isA<AuthLoading>(),
+          predicate<AuthFailure>((state) => state.code == 'INVALID_GOOGLE_TOKEN'),
+        ]),
+      );
+      await bloc.close();
+    });
+
+    test('20. Người dùng hủy Google Sign-In -> Phát Unauthenticated và không gọi API', () async {
+      final fakeGoogleSignIn = _FakeGoogleSignIn(account: null);
+      final bloc = AuthBloc(
+        loginUseCase: LoginUseCase(authRepo),
+        registerUseCase: RegisterUseCase(authRepo),
+        checkAuthStatusUseCase: CheckAuthStatusUseCase(authRepo),
+        logoutUseCase: LogoutUseCase(authRepo),
+        forgotPasswordUseCase: ForgotPasswordUseCase(authRepo),
+        verifyResetPasswordUseCase: VerifyResetPasswordUseCase(authRepo),
+        googleSignInUseCase: GoogleSignInUseCase(authRepo),
+        googleSignIn: fakeGoogleSignIn,
+      );
+
+      bloc.add(const AuthGoogleSignInRequested());
+
+      await expectLater(
+        bloc.stream,
+        emitsInOrder([
+          isA<AuthLoading>(),
+          isA<Unauthenticated>(),
+        ]),
+      );
+      expect(fakeRemote.googleSignInCallCount, 0);
+      await bloc.close();
+    });
+  });
+}
+
+class _FakeGoogleSignIn extends Fake implements GoogleSignIn {
+  final GoogleSignInAccount? account;
+  _FakeGoogleSignIn({required this.account});
+
+  @override
+  Future<GoogleSignInAccount?> signOut() async => null;
+
+  @override
+  Future<GoogleSignInAccount?> signIn() async => account;
+}
+
+class _FakeGoogleSignInAccount extends Fake implements GoogleSignInAccount {
+  final String? idToken;
+  _FakeGoogleSignInAccount({required this.idToken});
+
+  @override
+  Future<GoogleSignInAuthentication> get authentication async =>
+      _FakeGoogleSignInAuthentication(idToken: idToken);
+}
+
+class _FakeGoogleSignInAuthentication extends Fake implements GoogleSignInAuthentication {
+  @override
+  final String? idToken;
+  _FakeGoogleSignInAuthentication({required this.idToken});
 }
 

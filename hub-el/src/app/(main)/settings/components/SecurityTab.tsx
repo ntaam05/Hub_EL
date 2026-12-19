@@ -3,7 +3,7 @@
 import React, { useState, useEffect } from 'react';
 import { useSession, signOut } from 'next-auth/react';
 import { Key, Trash2, Mail, Loader2, Check } from 'lucide-react';
-import { getSecurityInfoAction, sendOtpAction, verifyOtpAction, changePasswordAction, resetPasswordAction, changeEmailAction } from '@/actions/user/security';
+import { getSecurityInfoAction, sendOtpAction, verifyOtpAction, changePasswordAction, resetPasswordAction, deleteAccountAction } from '@/actions/user/security';
 import { RollingActionButton } from '../../dashboard/LucianPrimitives';
 
 export default function SecurityTab({ showNotification }: { showNotification: (msg: string, type: 'success' | 'error') => void }) {
@@ -17,12 +17,14 @@ export default function SecurityTab({ showNotification }: { showNotification: (m
   const [newPassword, setNewPassword] = useState("");
   const [confirmPassword, setConfirmPassword] = useState("");
   const [otpCode, setOtpCode] = useState("");
-  const [newEmail, setNewEmail] = useState("");
   
   const [forgotPassMode, setForgotPassMode] = useState(false);
-  const [changeEmailMode, setChangeEmailMode] = useState(false);
   const [otpCountdown, setOtpCountdown] = useState(0);
   const [isOtpVerified, setIsOtpVerified] = useState(false);
+  const [showDeleteModal, setShowDeleteModal] = useState(false);
+  const [deletePassword, setDeletePassword] = useState("");
+  const [deleteOtpCode, setDeleteOtpCode] = useState("");
+  const [isDeletingAccount, setIsDeletingAccount] = useState(false);
 
   useEffect(() => {
     const loadData = async () => {
@@ -44,9 +46,9 @@ export default function SecurityTab({ showNotification }: { showNotification: (m
     return () => clearInterval(timer);
   }, [otpCountdown]);
 
-  const handleSendOtp = async () => {
+  const handleSendOtp = async (purpose: "security" | "delete_account" = "security") => {
       setIsSending(true);
-      const res = await sendOtpAction(securityInfo.email);
+      const res = await sendOtpAction(securityInfo.email, purpose);
       if (res.success) { 
           showNotification(res.message || "Gửi mã thành công", "success"); 
           setOtpCountdown(60); 
@@ -94,20 +96,39 @@ export default function SecurityTab({ showNotification }: { showNotification: (m
       setIsSending(false);
   };
 
-  const handleUpdateEmail = async () => {
+  const handleConfirmDeleteAccount = async () => {
       const userId = session?.user?.id as string;
       if (!userId) return showNotification("Lỗi phiên đăng nhập", "error");
-      if (!newEmail || !otpCode) return showNotification("Vui lòng điền đủ Email mới.", "error");
 
-      setIsSending(true);
-      const res = await changeEmailAction(userId, securityInfo.email, newEmail, otpCode);
-      if (res.success) {
-          showNotification(res.message || "Thành công", "success");
-          setTimeout(() => signOut({ callbackUrl: '/login' }), 2000); 
-      } else {
-          showNotification(res.error || "Lỗi", "error");
+      if (!securityInfo.isOAuth && !deletePassword) {
+          return showNotification("Vui lòng nhập mật khẩu để xác nhận xóa tài khoản.", "error");
       }
-      setIsSending(false);
+      if (securityInfo.isOAuth && !deleteOtpCode.trim()) {
+          return showNotification("Vui lòng nhập mã OTP gửi qua Email.", "error");
+      }
+
+      setIsDeletingAccount(true);
+      try {
+          const res = await deleteAccountAction(
+              userId,
+              securityInfo.isOAuth
+                  ? { otpCode: deleteOtpCode.trim() }
+                  : { password: deletePassword }
+          );
+          if (res.success) {
+              setShowDeleteModal(false);
+              setDeletePassword("");
+              setDeleteOtpCode("");
+              showNotification(res.message || "Tài khoản của bạn đã được xóa vĩnh viễn.", "success");
+              setTimeout(() => signOut({ callbackUrl: '/login' }), 1500);
+          } else {
+              showNotification(res.error || "Không thể xóa tài khoản.", "error");
+          }
+      } catch {
+          showNotification("Lỗi hệ thống khi xóa tài khoản.", "error");
+      } finally {
+          setIsDeletingAccount(false);
+      }
   };
 
   if (!isDataLoaded) return <div className="p-10 flex justify-center"><Loader2 className="animate-spin text-cyan-500 w-8 h-8"/></div>;
@@ -143,7 +164,7 @@ export default function SecurityTab({ showNotification }: { showNotification: (m
                       <div className="animate-in fade-in slide-in-from-left-4 flex flex-col gap-4">
                           <div className="flex gap-2">
                               <input type="text" disabled value={securityInfo.email} className="flex-1 px-4 py-3 rounded-xl bg-slate-100 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-slate-500" />
-                              <button onClick={handleSendOtp} disabled={otpCountdown > 0 || isSaving} className="px-4 py-3 bg-slate-200 dark:bg-slate-700 hover:bg-slate-300 dark:hover:bg-slate-600 rounded-xl font-bold text-sm shrink-0 disabled:opacity-50">
+                              <button onClick={() => handleSendOtp("security")} disabled={otpCountdown > 0 || isSaving} className="px-4 py-3 bg-slate-200 dark:bg-slate-700 hover:bg-slate-300 dark:hover:bg-slate-600 rounded-xl font-bold text-sm shrink-0 disabled:opacity-50">
                                   {otpCountdown > 0 ? `Chờ ${otpCountdown}s` : 'Gửi mã'}
                               </button>
                           </div>
@@ -175,53 +196,105 @@ export default function SecurityTab({ showNotification }: { showNotification: (m
 
         <div className="pt-8 border-t border-slate-200 dark:border-slate-800">
           <h2 className="text-xl font-black mb-1 flex items-center gap-2"><Mail className="w-5 h-5 text-cyan-500"/> Email đăng ký</h2>
-          {!changeEmailMode ? (
-              <div className="flex flex-col sm:flex-row items-start sm:items-center gap-4 mt-4">
-                  <input type="email" disabled value={securityInfo.email} className="w-full max-w-md px-4 py-3 rounded-xl bg-slate-100 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-slate-500 cursor-not-allowed" />
-                  <RollingActionButton
-                    label="Đổi Email"
-                    onClick={() => { setChangeEmailMode(true); setIsOtpVerified(false); }}
-                    className="shrink-0"
-                  />
-              </div>
-          ) : (
-              <div className="animate-in fade-in flex flex-col gap-4 mt-4 max-w-md">
-                  <div className="flex gap-2">
-                      <input type="text" disabled={isOtpVerified} placeholder="Nhập mã xác thực gửi về Email cũ" value={otpCode} onChange={e => setOtpCode(e.target.value)} className="flex-1 px-4 py-3 rounded-xl bg-white/50 dark:bg-[#0f172a]/50 border border-slate-200 dark:border-slate-700 outline-none focus:border-cyan-500 transition-colors disabled:opacity-60" />
-                      {!isOtpVerified ? (
-                          <div className="flex gap-1 shrink-0">
-                              <button onClick={handleSendOtp} disabled={otpCountdown > 0 || isSaving} className="px-4 py-3 bg-slate-200 dark:bg-slate-700 hover:bg-slate-300 dark:hover:bg-slate-600 rounded-xl font-bold text-sm disabled:opacity-50">
-                                  {otpCountdown > 0 ? `Chờ ${otpCountdown}s` : 'Gửi mã'}
-                              </button>
-                              <button onClick={handleVerifyOtp} disabled={isSaving || !otpCode} className="px-4 py-3 bg-blue-100 dark:bg-blue-900/30 text-blue-600 dark:text-blue-400 hover:bg-blue-200 dark:hover:bg-blue-800/50 rounded-xl font-bold text-sm">Xác nhận</button>
-                          </div>
-                      ) : (
-                          <div className="px-4 py-3 bg-green-100 dark:bg-green-900/30 text-green-600 rounded-xl font-bold text-sm flex items-center justify-center shrink-0"><Check className="w-5 h-5"/></div>
-                      )}
-                  </div>
-                  {isOtpVerified && (
-                      <div className="animate-in fade-in slide-in-from-top-2 flex flex-col gap-4">
-                          <input type="email" placeholder="Nhập Email mới" value={newEmail} onChange={e => setNewEmail(e.target.value)} className="px-4 py-3 rounded-xl bg-white/50 dark:bg-[#0f172a]/50 border border-slate-200 dark:border-slate-700 outline-none focus:border-cyan-500 transition-colors" />
-                          <button disabled={isSaving} onClick={handleUpdateEmail} className="cursor-pointer py-3 bg-cyan-600 hover:bg-cyan-700 text-white rounded-xl font-bold flex justify-center items-center gap-2 shadow-md">
-                              {isSaving ? <Loader2 className="w-5 h-5 animate-spin"/> : <Check size={18} />}
-                              Xác nhận đổi Email
-                          </button>
-                      </div>
-                  )}
-                  {!isOtpVerified && (
-                      <button onClick={() => { setChangeEmailMode(false); setIsOtpVerified(false); }} className="py-3 bg-transparent border border-slate-300 dark:border-slate-700 rounded-xl font-bold hover:bg-slate-50 dark:hover:bg-slate-800 mt-2">Hủy</button>
-                  )}
-              </div>
-          )}
+          <div className="flex flex-col gap-3 mt-4 max-w-md">
+            <input type="email" disabled value={securityInfo.email} className="w-full px-4 py-3 rounded-xl bg-slate-100 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-slate-500 cursor-not-allowed" />
+            <p className="text-xs text-slate-500 dark:text-slate-400">
+              Tính năng tự đổi email hiện chưa được hỗ trợ. Để đổi email đăng ký, vui lòng liên hệ ban quản trị để xác minh danh tính.
+            </p>
+          </div>
         </div>
 
         <div className="pt-8 border-t border-slate-200 dark:border-slate-800">
           <h2 className="text-xl font-semibold text-red-800/80 dark:text-red-400/80 mb-1 flex items-center gap-2"><Trash2 className="w-5 h-5"/> Vùng nguy hiểm</h2>
           <p className="text-sm text-slate-500 mb-4">Sau khi xóa, mọi dữ liệu học tập, thẻ Wiki và bạn bè sẽ biến mất vĩnh viễn.</p>
-          <button className="px-6 py-3 bg-transparent text-red-700/80 dark:text-red-400/80 font-semibold rounded-xl transition-colors border border-red-700/50 dark:border-red-400/50 hover:bg-red-50 dark:hover:bg-red-900/20">
+          <button
+              type="button"
+              onClick={() => {
+                  setDeletePassword("");
+                  setDeleteOtpCode("");
+                  setShowDeleteModal(true);
+              }}
+              className="px-6 py-3 bg-transparent text-red-700/80 dark:text-red-400/80 font-semibold rounded-xl transition-colors border border-red-700/50 dark:border-red-400/50 hover:bg-red-50 dark:hover:bg-red-900/20"
+          >
               Xóa tài khoản vĩnh viễn
           </button>
         </div>
+
+        {showDeleteModal && (
+          <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-sm p-4">
+            <div className="w-full max-w-md rounded-2xl bg-white dark:bg-[#0f172a] border border-red-300 dark:border-red-800/60 p-6 shadow-2xl">
+              <h3 className="text-lg font-bold text-red-700 dark:text-red-400 flex items-center gap-2 mb-2">
+                <Trash2 className="w-5 h-5" /> Xác nhận xóa tài khoản vĩnh viễn
+              </h3>
+              <p className="text-sm text-slate-600 dark:text-slate-300 mb-4">
+                Hành động này không thể hoàn tác. Toàn bộ tiến trình học tập, XP, thẻ Wiki và dữ liệu cá nhân sẽ bị xóa.
+              </p>
+
+              {!securityInfo.isOAuth ? (
+                <div className="mb-5">
+                  <label className="block text-xs font-semibold text-slate-500 mb-1.5">
+                    Nhập mật khẩu hiện tại để xác nhận
+                  </label>
+                  <input
+                    type="password"
+                    value={deletePassword}
+                    onChange={(e) => setDeletePassword(e.target.value)}
+                    placeholder="Mật khẩu hiện tại"
+                    disabled={isDeletingAccount}
+                    className="w-full px-4 py-3 rounded-xl bg-white/50 dark:bg-[#1e293b] border border-slate-200 dark:border-slate-700 outline-none focus:border-red-500 transition-colors"
+                  />
+                </div>
+              ) : (
+                <div className="mb-5 flex flex-col gap-3">
+                  <div className="flex gap-2">
+                    <input
+                      type="text"
+                      disabled
+                      value={securityInfo.email}
+                      className="flex-1 px-4 py-2.5 rounded-xl bg-slate-100 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-slate-500 text-sm"
+                    />
+                    <button
+                      type="button"
+                      onClick={() => handleSendOtp("delete_account")}
+                      disabled={otpCountdown > 0 || isSaving || isDeletingAccount}
+                      className="px-4 py-2.5 bg-slate-200 dark:bg-slate-700 hover:bg-slate-300 dark:hover:bg-slate-600 rounded-xl font-bold text-xs shrink-0 disabled:opacity-50"
+                    >
+                      {otpCountdown > 0 ? `Chờ ${otpCountdown}s` : 'Gửi mã OTP'}
+                    </button>
+                  </div>
+                  <input
+                    type="text"
+                    value={deleteOtpCode}
+                    onChange={(e) => setDeleteOtpCode(e.target.value)}
+                    placeholder="Nhập mã OTP 6 số từ Email"
+                    disabled={isDeletingAccount}
+                    className="w-full px-4 py-3 rounded-xl bg-white/50 dark:bg-[#1e293b] border border-slate-200 dark:border-slate-700 outline-none focus:border-red-500 transition-colors"
+                  />
+                </div>
+              )}
+
+              <div className="flex justify-end gap-3">
+                <button
+                  type="button"
+                  disabled={isDeletingAccount}
+                  onClick={() => setShowDeleteModal(false)}
+                  className="px-4 py-2.5 rounded-xl border border-slate-300 dark:border-slate-700 text-sm font-semibold hover:bg-slate-100 dark:hover:bg-slate-800"
+                >
+                  Hủy
+                </button>
+                <button
+                  type="button"
+                  disabled={isDeletingAccount}
+                  onClick={handleConfirmDeleteAccount}
+                  className="px-5 py-2.5 rounded-xl bg-red-600 hover:bg-red-700 text-white text-sm font-bold flex items-center gap-2 disabled:opacity-60"
+                >
+                  {isDeletingAccount && <Loader2 className="w-4 h-4 animate-spin" />}
+                  Xóa vĩnh viễn
+                </button>
+              </div>
+            </div>
+          </div>
+        )}
     </div>
   );
 }

@@ -2,6 +2,8 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
+import '../../../authentication/presentation/bloc/auth_bloc.dart';
+import '../../../authentication/presentation/bloc/auth_event.dart';
 import '../bloc/wiki_study_bloc.dart';
 import '../bloc/wiki_study_event.dart';
 import '../bloc/wiki_study_state.dart';
@@ -22,6 +24,8 @@ class WikiStudyScreen extends StatefulWidget {
 
 class _WikiStudyScreenState extends State<WikiStudyScreen> {
   Timer? _timer;
+  WikiStudyStep? _lastSyncedStep;
+  bool _wasStarRestored = false;
 
   @override
   void initState() {
@@ -92,6 +96,18 @@ class _WikiStudyScreenState extends State<WikiStudyScreen> {
         appBar: _buildAppBar(context, isDark),
         body: BlocConsumer<WikiStudyBloc, WikiStudyState>(
           listener: (context, state) {
+            final shouldRefreshAuth =
+                ((state.step == WikiStudyStep.study || state.step == WikiStudyStep.result) &&
+                    state.step != _lastSyncedStep) ||
+                (state.isStarRestored && !_wasStarRestored);
+            _lastSyncedStep = state.step;
+            _wasStarRestored = state.isStarRestored;
+            if (shouldRefreshAuth) {
+              try {
+                context.read<AuthBloc>().add(const AuthUserRefreshed());
+              } catch (_) {}
+            }
+
             if (state.step == WikiStudyStep.study && state.timeLimit > 0) {
               if (_timer == null || !_timer!.isActive) {
                 _startTimer();

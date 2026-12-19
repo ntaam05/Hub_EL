@@ -1,16 +1,18 @@
 "use client";
 
-import { X, BrainCircuit, ChevronLeft, ChevronRight, Book } from "lucide-react";
+import { X, BrainCircuit, ChevronLeft, ChevronRight, Book, AlertCircle } from "lucide-react";
 import { useEffect, useState, useCallback } from "react";
 import { useRouter } from "next/navigation"; 
-import { getGachaHistory } from "@/actions/gacha"; 
+import { getGachaInventoryResult } from "@/actions/gacha"; 
 import { cn } from "@/lib/utils";
 import { WikiCard3D } from "@/components/ui/wiki-card-3d"; 
+import { USER_SYNC_EVENTS } from "@/lib/user-sync-events";
 
 export function InventoryModal({ userId, onClose }: { userId: string, onClose: () => void }) {
   const router = useRouter(); 
   const [inventory, setInventory] = useState<any[]>([]);
   const [isLoading, setIsLoading] = useState(true);
+  const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const [cardToConfirm, setCardToConfirm] = useState<any>(null);
 
   const [currentPage, setCurrentPage] = useState(0);
@@ -21,15 +23,45 @@ export function InventoryModal({ userId, onClose }: { userId: string, onClose: (
   const leftPageCards = currentCards.slice(0, 4);
   const rightPageCards = currentCards.slice(4, 8);
 
-  useEffect(() => {
-    async function fetchInventory() {
-      if(!userId) return;
-      const data = await getGachaHistory(userId); 
-      setInventory(data);
+  const fetchInventory = useCallback(async () => {
+    if (!userId) {
+      setErrorMessage("Vui lòng đăng nhập để xem kho thẻ.");
+      setIsLoading(false);
+      return;
+    }
+    setIsLoading(true);
+    setErrorMessage(null);
+    try {
+      const res = await getGachaInventoryResult(userId);
+      if (res?.success && Array.isArray(res.items)) {
+        setInventory(res.items);
+      } else {
+        setErrorMessage(res?.message || "Không thể tải kho thẻ. Vui lòng thử lại.");
+      }
+    } catch (err) {
+      setErrorMessage(
+        err instanceof Error && err.message
+          ? err.message
+          : "Lỗi kết nối khi tải kho thẻ."
+      );
+    } finally {
       setIsLoading(false);
     }
-    fetchInventory();
   }, [userId]);
+
+  useEffect(() => {
+    fetchInventory();
+  }, [fetchInventory]);
+
+  useEffect(() => {
+    const handleInventoryUpdated = () => {
+      fetchInventory();
+    };
+    window.addEventListener(USER_SYNC_EVENTS.INVENTORY, handleInventoryUpdated);
+    return () => {
+      window.removeEventListener(USER_SYNC_EVENTS.INVENTORY, handleInventoryUpdated);
+    };
+  }, [fetchInventory]);
 
   // Logic: Ràng buộc sự kiện bàn phím (trái/phải) để lật trang sổ mượt mà mà không cần click chuột.
   const handleKeyDown = useCallback((e: KeyboardEvent) => {
@@ -57,7 +89,7 @@ export function InventoryModal({ userId, onClose }: { userId: string, onClose: (
         .no-scrollbar { -ms-overflow-style: none !important; scrollbar-width: none !important; }
       `}</style>
 
-      <div className="bg-white/95 dark:bg-[#0b1120]/95 border-2 border-slate-300 dark:border-slate-800 w-full max-w-6xl rounded-[2rem] shadow-[0_20px_50px_rgba(0,0,0,0.2)] dark:shadow-[0_20px_50px_rgba(0,0,0,0.8)] flex flex-col overflow-hidden animate-in zoom-in-95 relative h-[92vh]">
+      <div className="bg-white/95 dark:bg-[#0b1120]/95 border-2 border-slate-300 dark:border-slate-800 w-full max-w-6xl rounded-[2rem] shadow-[0_20px_50px_rgba(0,0,0,0.2)] dark:shadow-[0_20px_50px_rgba(0,0,0,0.8)] flex flex-col overflow-hidden animate-in zoom-in-95 relative h-full max-h-[820px]">
         
         <div className="absolute left-0 top-0 bottom-0 w-8 bg-gradient-to-r from-black/10 dark:from-black/60 to-transparent border-r border-slate-200/50 dark:border-white/5 pointer-events-none z-10" />
 
@@ -72,7 +104,25 @@ export function InventoryModal({ userId, onClose }: { userId: string, onClose: (
           <button onClick={onClose} className="p-2 text-slate-500 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white hover:bg-slate-200 dark:hover:bg-slate-800 rounded-xl transition-colors"><X className="w-5 h-5" /></button>
         </div>
 
-        <div className="flex-1 flex flex-row relative z-20 h-full overflow-hidden">
+        <div className="flex-1 min-h-0 flex flex-row relative z-20 overflow-hidden">
+          {(isLoading || errorMessage) && (
+            <div className="absolute inset-0 z-40 flex flex-col items-center justify-center bg-slate-50/90 dark:bg-[#050810]/90 backdrop-blur-sm p-6 text-center space-y-4">
+              {isLoading ? (
+                <p className="text-slate-600 dark:text-slate-300 font-bold animate-pulse">Đang tải kho thẻ...</p>
+              ) : (
+                <>
+                  <AlertCircle className="w-12 h-12 text-red-500 opacity-85" />
+                  <p className="text-slate-700 dark:text-slate-200 font-semibold max-w-md">{errorMessage}</p>
+                  <button
+                    onClick={fetchInventory}
+                    className="px-5 py-2.5 rounded-xl bg-blue-600 hover:bg-blue-500 text-white text-sm font-bold transition-colors"
+                  >
+                    Thử lại
+                  </button>
+                </>
+              )}
+            </div>
+          )}
           
           <div 
             onClick={() => currentPage > 0 && setCurrentPage(p => p - 1)}
@@ -92,7 +142,7 @@ export function InventoryModal({ userId, onClose }: { userId: string, onClose: (
             <div className="relative z-10 w-full h-full p-4 lg:p-8 grid grid-cols-2 gap-x-6 gap-y-3 lg:gap-x-12 lg:gap-y-5 content-center overflow-y-auto no-scrollbar">
                {leftPageCards.map((item, index) => (
                   <div key={`L-${index}`} className="flex justify-center items-center w-full aspect-[2.5/3.5]">
-                    <WikiCard3D card={item.card} currentAwakenedStars={item.card.awakenedStars || 0} interactive={false} scale={0.8} onClick={() => setCardToConfirm(item.card)} />
+                    <WikiCard3D card={item.card} currentAwakenedStars={item.currentStar ?? item.card.awakenedStars ?? 0} interactive={false} scale={0.8} onClick={() => setCardToConfirm(item.card)} />
                   </div>
                ))}
             </div>
@@ -115,7 +165,7 @@ export function InventoryModal({ userId, onClose }: { userId: string, onClose: (
             <div className="relative z-10 w-full h-full p-4 lg:p-8 grid grid-cols-2 gap-x-6 gap-y-3 lg:gap-x-12 lg:gap-y-5 content-center overflow-y-auto no-scrollbar">
                {rightPageCards.map((item, index) => (
                   <div key={`R-${index}`} className="flex justify-center items-center w-full aspect-[2.5/3.5]">
-                    <WikiCard3D card={item.card} currentAwakenedStars={item.card.awakenedStars || 0} interactive={false} scale={0.8} onClick={() => setCardToConfirm(item.card)} />
+                    <WikiCard3D card={item.card} currentAwakenedStars={item.currentStar ?? item.card.awakenedStars ?? 0} interactive={false} scale={0.8} onClick={() => setCardToConfirm(item.card)} />
                   </div>
                ))}
             </div>

@@ -120,7 +120,7 @@ export default function LeaderboardPage() {
   const maxScore = top3[0]?.scoreValue || 1;
 
   return (
-    <div className="h-[calc(100vh-64px)] bg-slate-50 dark:bg-[#020617] font-sans relative flex flex-col pb-6">
+    <div className="h-full bg-slate-50 dark:bg-[#020617] font-sans relative flex flex-col pb-6">
       
       <div className="fixed inset-0 pointer-events-none z-0">
          <div className="absolute top-0 left-1/2 -translate-x-1/2 w-[80vw] h-[400px] bg-blue-600/10 rounded-full blur-[150px]" />

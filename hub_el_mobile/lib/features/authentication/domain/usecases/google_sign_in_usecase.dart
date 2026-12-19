@@ -8,17 +8,9 @@ class GoogleSignInUseCase {
   GoogleSignInUseCase(this._repository);
 
   Future<ApiResult<UserEntity>> call({
-    required String email,
-    String? name,
-    String? image,
-    String? idToken,
+    required String idToken,
   }) {
-    return _repository.googleSignIn(
-      email: email,
-      name: name,
-      image: image,
-      idToken: idToken,
-    );
+    return _repository.googleSignIn(idToken: idToken);
   }
 }
 

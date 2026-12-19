@@ -1,156 +1,171 @@
-# 🚀 Hub-EL (E-Learning Platform)
+# 🚀 Hub-EL Web & Backend (`hub-el`)
 
-Đây là dự án web được xây dựng bằng **Next.js + TypeScript + Tailwind CSS + Prisma + Auth.js**.
-
----
-
-# 🧱 Yêu cầu trước khi chạy
-
-Máy bạn cần cài:
-
-* Node.js (>= 18) để sử dụng npm
+Ứng dụng Web & REST API Backend của **Hub-EL**, xây dựng trên **Next.js 16 (App Router)**, **React 19**, **TypeScript**, **Tailwind CSS v4**, **Prisma 6 (Microsoft SQL Server)**, **Auth.js v5**, **Socket.IO 4** và **Pronunciada Python Sidecar**.
 
 ---
 
-# ⚙️ Cài đặt project
+## 🧱 Yêu Cầu Hệ Thống
 
-## 1. Clone project
+- **Node.js**: `>= 20.9.0` (yêu cầu cho Next.js `16.2.3`)
+- **Microsoft SQL Server**: cổng `1433`, bật TCP/IP và Mixed Mode Auth (trên Linux/macOS có thể chạy bằng Docker `mcr.microsoft.com/mssql/server`)
+- **Python**: `3.10` – `3.13` (khuyến nghị `3.11`) để chạy **Pronunciada Sidecar** tại `http://127.0.0.1:8001` (trên Linux cài thêm `libsndfile1`)
+- **Redis**: Redis local / Docker hoặc Upstash REST *(tùy chọn ở dev nếu bật `ALLOW_INSECURE_LOCAL_NO_REDIS="true"`)*
+
+---
+
+## ⚙️ Cài Đặt & Chạy Trên Máy Mới
+
+### 1. Cài dependencies Node.js
 
 ```bash
-git clone https://github.com/your-username/hub-el.git
 cd hub-el
-```
-
----
-
-## 2. Cài thư viện
-
-```bash
 npm install
 ```
 
----
+### 2. Tạo cấu hình môi trường cục bộ (`.env`)
 
-## 3. Cấu hình biến môi trường (QUAN TRỌNG)
+Sao chép từ file mẫu dùng chung (không sửa `.env.example` và **tuyệt đối không commit** `.env`, `.env.local` hoặc secret thật):
 
-### Tạo file `.env` và `.env.local`
+- **Windows (PowerShell)**: `copy .env.example .env`
+- **Linux / macOS**: `cp .env.example .env`
 
----
-
-### Điền thông tin vào `.env`
+#### Các biến môi trường cốt lõi trong `hub-el/.env`:
 
 ```env
+# 1. SQL Server local từng máy
+DATABASE_URL="sqlserver://localhost:1433;database=hub_el;user=sa;password=your_password;encrypt=true;trustServerCertificate=true;"
 
-DATABASE_URL="sqlserver://localhost:1433;database=Name_DB;user=Name_USER;password=Password_Here;encrypt=true;trustServerCertificate=true;"
-
-# Google Gemini API Key
-GEMINI_API_KEYS=Key_API
-
-# MÃ BẢO MẬT TEST TỪ TÀI LIỆU CỦA MOMO DEVELOPER
-MOMO_PARTNER_CODE="MOMOIQA420180417"
-MOMO_ACCESS_KEY="SvDmj2cOTYZmQQ3H"
-MOMO_SECRET_KEY="PPuDXq1KowPT1ftR8DvlQTHhC03aul17"
-
-# KẾT NỐI API
-MOMO_ENDPOINT="https://test-payment.momo.vn/v2/gateway/api/create"
+# 2. Canonical URLs & Auth Secret (chạy 'npx auth secret' để tự sinh giá trị riêng)
+APP_URL="http://localhost:3000"
+AUTH_URL="http://localhost:3000"
+NEXTAUTH_URL="http://localhost:3000"
 NEXT_PUBLIC_APP_URL="http://localhost:3000"
+AUTH_SECRET="your_random_auth_secret_64_characters"
 
+# 3. Redis (CHỌN 1 TRONG 2 CÁCH CHO DEV):
+# Cách A (Khuyến nghị): Chạy Redis local / Upstash
+REDIS_URL="redis://localhost:6379"
+# Cách B (Dev local không cài Redis): Comment REDIS_URL ở trên và bật dòng dưới:
+# ALLOW_INSECURE_LOCAL_NO_REDIS="true"
+
+# 4. Pronunciada Sidecar (luyện phát âm tiếng Anh cục bộ trên 127.0.0.1:8001)
+PRONUNCIATION_PROVIDER="pronunciada"
+PRONUNCIADA_SERVER_URL="http://127.0.0.1:8001"
+# Tự sinh một chuỗi bí mật riêng trên máy bạn (không để trống, không dùng chung key prod)
+PRONUNCIADA_INTERNAL_TOKEN="your_local_random_internal_token"
+PRONUNCIADA_TIMEOUT_MS="5000"
+PRONUNCIADA_AUTOSTART="true"
+# Lần chạy đầu cần tải ~50MB model ONNX -> nên đặt 120000 để tránh timeout 15s
+PRONUNCIADA_STARTUP_TIMEOUT_MS="120000"
+# Tùy chọn: mặc định Sidecar tự dùng thư mục temp hệ thống
+# PRONUNCIADA_CACHE="<path-to-local-model-cache>"
+
+# 5. Tùy chọn / Theo tính năng test:
+# GEMINI_API_KEYS="your_gemini_api_key_1,your_gemini_api_key_2"
+# YOUTUBE_API_KEYS="your_youtube_api_key_1,your_youtube_api_key_2"
+# AUTH_GOOGLE_ID="your_google_client_id.apps.googleusercontent.com"
+# AUTH_GOOGLE_SECRET="your_google_client_secret"
+# AUTH_GITHUB_ID="your_github_client_id"
+# AUTH_GITHUB_SECRET="your_github_client_secret"
+# EMAIL_USER="your_email@gmail.com"
+# EMAIL_PASS="your_app_password"
+# MOMO_PARTNER_CODE="MOMOIQA420180417"
+# MOMO_ACCESS_KEY="your_momo_access_key"
+# MOMO_SECRET_KEY="your_momo_secret_key"
+# MOMO_ENDPOINT="https://test-payment.momo.vn/v2/gateway/api/create"
 ```
-### Điền thông tin vào `.env.local`
-```env.local
-# Google: https://console.cloud.google.com/
-AUTH_GOOGLE_ID="xxx"
-AUTH_GOOGLE_SECRET="xxx"
 
-# GitHub: https://github.com/settings/developers
-AUTH_GITHUB_ID="xxx"
-AUTH_GITHUB_SECRET="xxx"
-
-//Đăng nhập bằng Facebook dễ bị lỗi
-# # Facebook: https://developers.facebook.com/
-# AUTH_FACEBOOK_ID="xxx"
-# AUTH_FACEBOOK_SECRET="xxx"
-
-# Secret (Bắt buộc): Chạy lệnh 'npx auth secret' để lấy mã này
-AUTH_SECRET="xxx"
-```
+> ⚠️ **Lưu ý quan trọng khi dùng kèm `.env.local`**:
+> - `server.js` gọi `dotenv.config(".env")` trước rồi `dotenv.config(".env.local")` sau **không truyền `override`**. Do đó, nếu một biến đã khai báo trong `.env` (kể cả để giá trị rỗng `PRONUNCIADA_INTERNAL_TOKEN=`), `.env.local` sẽ **không ghi đè được**. Hãy chỉ khai báo biến ở một file hoặc xóa biến rỗng khỏi `.env`.
+> - Nếu chạy Mobile app với **Google Sign-In**, `AUTH_GOOGLE_ID` ở backend phải khớp Web Client ID (`GOOGLE_SERVER_CLIENT_ID`) của app Flutter.
+> - Nếu không chạy Redis và chưa bật `ALLOW_INSECURE_LOCAL_NO_REDIS="true"`, các API có rate-limit hoặc JWT revocation sẽ fail-closed và trả HTTP `503 AUTH_SERVICE_UNAVAILABLE`.
 
 ---
 
-## 4. Khởi tạo Prisma (database)
-Đảm bảo máy đã cài SQL Server, bật TCP/IP (cổng 1433) và kích hoạt tài khoản sa.
+### 3. Thiết lập SQL Server & Prisma Migrations
 
-**Cách bật TCP/IP (cổng 1433) và kích hoạt tài khoản sa:**
-1. Bật cổng 1433 (TCP/IP)  
-Mở SQL Server Configuration Manager -> Chọn SQL Server Network Configuration.  
-Chọn Protocols for (SERVER mà bạn dùng) -> Chuột phải TCP/IP chọn Enable.  
-Chuột phải TCP/IP -> Properties -> Tab IP Addresses -> Kéo xuống IPAll -> Nhập TCP Port: 1433 nếu TCP Dynamic Ports có số thì xóa đi để trống.  
+Đảm bảo máy đã bật SQL Server cổng `1433` và tạo sẵn database trống (ví dụ `hub_el`).
 
-2. Bật chế độ mật khẩu (Mixed Mode)  
-Mở SSMS -> Chuột phải vào tên Server (dòng đầu tiên) -> Properties.  
-Chọn Security -> SQL Server and Windows Authentication mode.  
+<details>
+<summary>Hướng dẫn nhanh bật TCP/IP (1433) và tài khoản <code>sa</code> trên Windows SQL Server</summary>
 
-3. Kích hoạt tài khoản sa  
-Mở SSMS -> Mở thư mục Security -> Logins -> Chuột phải vào sa -> Properties.  
-General: Nhập mật khẩu mới.  
-Status: Chọn Grant (Permission) và Enabled (Login).  
+1. **Bật cổng 1433 (TCP/IP)**: Mở *SQL Server Configuration Manager* -> *SQL Server Network Configuration* -> *Protocols* -> chuột phải `TCP/IP` chọn *Enable* -> *Properties* -> tab *IP Addresses* -> mục `IPAll`: đặt `TCP Port = 1433`, xóa trống `TCP Dynamic Ports`.
+2. **Bật Mixed Mode**: Mở *SSMS* -> chuột phải tên Server -> *Properties* -> *Security* -> chọn `SQL Server and Windows Authentication mode`.
+3. **Kích hoạt `sa`**: *Security* -> *Logins* -> chuột phải `sa` -> *Properties* -> đặt mật khẩu mới -> *Status*: chọn `Grant` và `Enabled`.
+4. **Restart SQL Server service** để áp dụng cấu hình.
 
-4. Restart (Bắt buộc)  
-Chuột phải vào Server -> Restart.  
+</details>
 
-Tạo Database trống: `Name_DB`
+Chạy sinh Prisma Client và áp dụng toàn bộ migrations (không dùng lẫn `db push` với `migrate deploy` khi đã có lịch sử migration):
+
 ```bash
+cd hub-el
 npx prisma generate
-npx prisma migrate dev
+npx prisma migrate deploy
 ```
 
 ---
 
-## 5. Chạy server
+### 4. Tạo Python virtualenv & cài Pronunciada Sidecar
+
+**Windows (PowerShell):**
+```powershell
+cd hub-el
+python -m venv scripts\pronunciada-sidecar\.venv
+.\scripts\pronunciada-sidecar\.venv\Scripts\python.exe -m pip install --upgrade pip
+.\scripts\pronunciada-sidecar\.venv\Scripts\python.exe -m pip install -r scripts\pronunciada-sidecar\requirements.txt
+```
+
+**Linux / macOS:**
+```bash
+cd hub-el
+# Ubuntu/Debian: sudo apt-get install -y libsndfile1
+python3 -m venv scripts/pronunciada-sidecar/.venv
+./scripts/pronunciada-sidecar/.venv/bin/pip install --upgrade pip
+./scripts/pronunciada-sidecar/.venv/bin/pip install -r scripts/pronunciada-sidecar/requirements.txt
+```
+
+Các dependencies được ghim trong [scripts/pronunciada-sidecar/requirements.txt](scripts/pronunciada-sidecar/requirements.txt): `pronunciada==1.1.7`, `starlette==1.10.0`, `uvicorn==0.55.0`, `python-multipart==0.0.34`.
+
+---
+
+### 5. Khởi chạy Custom Server (`server.js`)
+
+Chỉ cần chạy **1 lệnh duy nhất** tại thư mục `hub-el`:
 
 ```bash
-npm run dev
-```
-
----
-
-## 6. Mở trình duyệt
-
-Truy cập:
-
-```text
-http://localhost:3000
-```
-
----
-
-# 💬 Chạy chat realtime (Socket.IO)
-
-## Mở terminal mới:
-
-```bash
+cd hub-el
 node server.js
+# hoặc: npm run dev
 ```
 
-👉 Server socket chạy tại:
+Hệ thống sẽ tự động:
+1. Nạp `.env` / `.env.local`.
+2. Nếu `PRONUNCIATION_PROVIDER="pronunciada"` và `PRONUNCIADA_AUTOSTART="true"`, tự khởi động **Pronunciada Sidecar** tại `http://127.0.0.1:8001` và chờ `/health` sẵn sàng. *(Lần đầu tải ~50 MB model ONNX vào `PRONUNCIADA_CACHE`.)*
+3. Khởi động **Next.js 16 + REST API + Socket.IO** cùng trên **cổng `3000`** (`http://localhost:3000`).
 
-```text
-http://localhost:3001
+Kiểm tra nhanh Sidecar đã sẵn sàng:
+```powershell
+Invoke-RestMethod -Uri "http://127.0.0.1:8001/health"
 ```
+
+> **Chạy chế độ Production trên Windows (PowerShell)**: Script `"start"` trong `package.json` dùng cú pháp POSIX (`NODE_ENV=production node server.js`), trên Windows PowerShell hãy chạy:
+> ```powershell
+> npm run build
+> $env:NODE_ENV="production"; node server.js
+> ```
+
 ---
 
-# 📚 Công nghệ sử dụng
+## 🔐 Cấu Hình Dùng Chung vs Cấu Hình Local
 
-* Node.js
-* Next.js
-* TypeScript
-* React
-* Tailwind CSS
-* Axios
-* Shadcn/ui
-* React Query
-* Prisma ORM + SQL Server
-* Auth.js
-* Socket.IO
-  
+- **Dùng chung (trong Git)**: `package.json`, `package-lock.json`, `.env.example`, `server.js`, `prisma/schema.prisma`, `prisma/migrations/*`, `scripts/pronunciada-sidecar/{requirements.txt,server.py,sidecar-manager.mjs,start-sidecar.bat,stop-sidecar.bat}`.
+- **Local từng máy (KHÔNG commit)**: `.env`, `.env.local`, `.venv/`, cache model ONNX (`PRONUNCIADA_CACHE`), `.hubel-storage/`, database SQL Server cục bộ, toàn bộ token/API keys/secrets.
+
 ---
+
+## 📚 Công Nghệ Sử Dụng
+
+- **Frontend / Fullstack**: Next.js `16.2.3`, React `19.2.4`, TypeScript `5.9`, Tailwind CSS `4`, Shadcn/ui, TanStack React Query
+- **Database & Auth**: Prisma `6.19.3` + Microsoft SQL Server, Auth.js (`next-auth` v5 beta), `jose`, `bcryptjs`
+- **Realtime & Speech**: Socket.IO `4.8.3`, Pronunciada `1.1.7` (Python Sidecar cục bộ trên `127.0.0.1:8001`)

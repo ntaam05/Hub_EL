@@ -1,31 +1,23 @@
 "use client";
 
 import { X, Sparkles, AlertCircle, CheckCircle2 } from "lucide-react";
-import { useEffect, useState, useMemo } from "react";
+import { useEffect, useState, useMemo, useCallback } from "react";
 import { getExchangeData, exchangeCard } from "@/actions/gacha"; 
 import { cn } from "@/lib/utils";
 import { WikiCard3D } from "@/components/ui/wiki-card-3d";
+import { getDisplayWikiCardDescription } from "@/lib/wiki-card-description";
+import { dispatchAuthoritativeUserSync } from "@/lib/user-sync-events";
+import { getCardRarityToken, RARITY_ORDER } from "@/lib/card-theme";
 
 const RARITY_COST: Record<string, number> = {
   'MR': 5000, 'LR': 2000, 'UR': 800, 'SSR': 300, 'SR': 100, 'R': 30, 'N': 10
-};
-
-const RARITY_ORDER = ['MR', 'LR', 'UR', 'SSR', 'SR', 'R', 'N'];
-
-const RARITY_STYLE: Record<string, string> = {
-  'MR': 'text-transparent bg-clip-text bg-gradient-to-r from-red-500 via-yellow-400 to-purple-500 drop-shadow-[0_0_10px_rgba(236,72,153,0.5)] border-pink-500',
-  'LR': 'text-teal-500 border-teal-500',
-  'UR': 'text-red-500 border-red-500',
-  'SSR': 'text-yellow-500 border-yellow-500',
-  'SR': 'text-purple-500 border-purple-500',
-  'R': 'text-blue-500 border-blue-500',
-  'N': 'text-slate-500 border-slate-500'
 };
 
 export function ExchangeModal({ userId, onClose }: { userId: string, onClose: () => void }) {
   const [unownedCards, setUnownedCards] = useState<any[]>([]);
   const [myStardust, setMyStardust] = useState(0);
   const [isLoading, setIsLoading] = useState(true);
+  const [fetchError, setFetchError] = useState<string | null>(null);
   
   const [confirmCard, setConfirmCard] = useState<any>(null);
   const [isExchanging, setIsExchanging] = useState(false);
@@ -52,17 +44,41 @@ export function ExchangeModal({ userId, onClose }: { userId: string, onClose: ()
     return () => observer.disconnect();
   }, []);
 
-  const fetchData = async () => {
-    setIsLoading(true);
-    const res = await getExchangeData(userId) as any;
-    if (res.success) {
-      setMyStardust(res.stardust);
-      setUnownedCards(res.unownedCards);
+  const fetchData = useCallback(async () => {
+    if (!userId) {
+      setIsLoading(false);
+      setFetchError("Vui lòng đăng nhập để sử dụng tiệm đổi thẻ.");
+      return;
     }
-    setIsLoading(false);
-  };
+    setIsLoading(true);
+    setFetchError(null);
+    try {
+      const res = (await getExchangeData(userId)) as {
+        success?: boolean;
+        stardust?: number;
+        unownedCards?: unknown[];
+        message?: string;
+      };
+      if (res?.success) {
+        setMyStardust(res.stardust ?? 0);
+        setUnownedCards(Array.isArray(res.unownedCards) ? res.unownedCards : []);
+      } else {
+        setFetchError(res?.message || "Không thể tải danh sách thẻ đổi. Vui lòng thử lại.");
+      }
+    } catch (err) {
+      setFetchError(
+        err instanceof Error && err.message
+          ? err.message
+          : "Lỗi kết nối khi tải danh sách thẻ đổi."
+      );
+    } finally {
+      setIsLoading(false);
+    }
+  }, [userId]);
 
-  useEffect(() => { if (userId) fetchData(); }, [userId]);
+  useEffect(() => {
+    fetchData();
+  }, [fetchData]);
 
   // Logic: Gom nhóm (Group by) danh sách thẻ thô từ DB thành từng cục array theo độ hiếm (Rarity) để dễ dàng lặp render UI.
   const groupedCards = useMemo(() => {
@@ -80,21 +96,45 @@ export function ExchangeModal({ userId, onClose }: { userId: string, onClose: ()
     setIsExchanging(true);
     const cost = RARITY_COST[confirmCard.rarity || 'N'];
     
-    const res = await exchangeCard(userId, confirmCard.id, cost);
-    if (res.success) {
-      setRevealedCardConfig({
-        ...confirmCard,
-        contentText: confirmCard.contentText || "Dữ liệu đang được cập nhật...",
-        wikiUrl: confirmCard.url || confirmCard.wikiUrl || `https://vi.wikipedia.org/wiki/${encodeURIComponent(confirmCard.title)}`
-      });
+    try {
+      const res = (await exchangeCard(userId, confirmCard.id, cost)) as {
+        success?: boolean;
+        card?: Record<string, unknown>;
+        remainingStardust?: number;
+        message?: string;
+      };
+      if (res?.success) {
+        const revealedCard = (res.card as typeof confirmCard) || confirmCard;
+        setRevealedCardConfig({
+          ...revealedCard,
+          contentText: getDisplayWikiCardDescription(revealedCard),
+          wikiUrl: revealedCard.url || revealedCard.wikiUrl || `https://vi.wikipedia.org/wiki/${encodeURIComponent(revealedCard.title)}`
+        });
 
-      setExchangeStep('spinning');
-      setTimeout(() => {
-        setExchangeStep('revealed');
+        if (typeof res.remainingStardust === "number") {
+          setMyStardust(res.remainingStardust);
+        }
+        dispatchAuthoritativeUserSync({
+          profile:
+            typeof res.remainingStardust === "number"
+              ? { stardust: res.remainingStardust }
+              : null,
+          refreshInventory: true,
+          inventoryDetail: { source: "exchange", cardId: Number(revealedCard.id) },
+          triggerAchievementsCheck: true,
+        });
+
+        setExchangeStep('spinning');
+        setTimeout(() => {
+          setExchangeStep('revealed');
+          setIsExchanging(false);
+        }, 800);
+      } else {
+        alert(res?.message || "Không thể đổi thẻ. Vui lòng thử lại.");
         setIsExchanging(false);
-      }, 800);
-    } else {
-      alert(res.message);
+      }
+    } catch (err) {
+      alert(err instanceof Error && err.message ? err.message : "Lỗi kết nối khi đổi thẻ. Vui lòng thử lại.");
       setIsExchanging(false);
     }
   };
@@ -108,8 +148,8 @@ export function ExchangeModal({ userId, onClose }: { userId: string, onClose: ()
 
   return (
     <div className={cn(
-      "fixed top-16 right-0 bottom-0 z-[100] bg-slate-900/40 dark:bg-black/80 backdrop-blur-sm flex justify-center items-center p-4 sm:p-6 animate-in fade-in duration-200 transition-all duration-300 left-0",
-      isSidebarCollapsed ? "lg:left-20" : "lg:left-64"
+      "fixed top-20 right-0 bottom-0 z-[100] bg-slate-900/40 dark:bg-black/80 backdrop-blur-sm flex justify-center items-center p-4 sm:p-6 animate-in fade-in duration-200 transition-all duration-300 left-0",
+      isSidebarCollapsed ? "md:left-20" : "md:left-64"
     )}>
       <style>{`
         @keyframes storeCardSpin { 0% { transform: scale(1) rotateY(0deg); opacity: 0; } 10% { opacity: 1; } 100% { transform: scale(1) rotateY(360deg); opacity: 1; } }
@@ -139,6 +179,17 @@ export function ExchangeModal({ userId, onClose }: { userId: string, onClose: ()
         <div className="flex-1 overflow-y-auto p-4 lg:p-8 bg-slate-50 dark:bg-[#0a0a0c]">
           {isLoading ? (
             <div className="h-full flex items-center justify-center text-slate-500 dark:text-white/50 animate-pulse font-bold">Đang tải kệ hàng...</div>
+          ) : fetchError ? (
+            <div className="h-full flex flex-col items-center justify-center text-center px-4 space-y-4">
+              <AlertCircle className="w-12 h-12 text-red-500 opacity-80" />
+              <p className="text-slate-700 dark:text-slate-300 font-semibold max-w-md">{fetchError}</p>
+              <button
+                onClick={fetchData}
+                className="px-5 py-2.5 rounded-xl bg-blue-600 hover:bg-blue-500 text-white text-sm font-bold transition-colors"
+              >
+                Thử lại
+              </button>
+            </div>
           ) : unownedCards.length === 0 ? (
             <div className="h-full flex flex-col items-center justify-center text-slate-400 dark:text-white/30 space-y-4">
               <CheckCircle2 className="w-16 h-16 opacity-50 text-green-500" />
@@ -150,11 +201,12 @@ export function ExchangeModal({ userId, onClose }: { userId: string, onClose: ()
                 const cards = groupedCards[rarity];
                 if (!cards || cards.length === 0) return null;
                 const cost = RARITY_COST[rarity];
+                const rarityToken = getCardRarityToken(rarity);
 
                 return (
                   <div key={rarity} className="animate-in slide-in-from-bottom-4">
                     <div className="flex items-center justify-between border-b-2 border-slate-200 dark:border-white/10 pb-2 mb-4">
-                      <h3 className={cn("text-2xl font-black italic tracking-tighter", RARITY_STYLE[rarity])}>
+                      <h3 className={cn("text-2xl font-black italic tracking-tighter", rarityToken.textClass)}>
                         {rarity} TIER
                       </h3>
                       <div className="px-3 py-1 rounded-full bg-slate-200 dark:bg-white/10 text-xs font-bold text-slate-700 dark:text-slate-300">
@@ -169,7 +221,7 @@ export function ExchangeModal({ userId, onClose }: { userId: string, onClose: ()
                           onClick={() => setConfirmCard(card)}
                           className={cn(
                             "group cursor-pointer rounded-xl border-[3px] bg-white dark:bg-slate-800 p-2 flex flex-col items-center text-center transition-all hover:scale-105 shadow-sm hover:shadow-xl",
-                            RARITY_STYLE[rarity].split(' ').find(c => c.startsWith('border-')),
+                            rarityToken.borderClass,
                             myStardust >= cost ? "opacity-100" : "opacity-60 grayscale-[50%]"
                           )}
                         >
@@ -230,7 +282,7 @@ export function ExchangeModal({ userId, onClose }: { userId: string, onClose: ()
               <h3 className="text-xl font-black text-slate-900 dark:text-white mb-2 uppercase">Xác nhận đổi thẻ</h3>
               <p className="text-slate-600 dark:text-slate-400 text-sm mb-6">
                 Bạn có chắc muốn dùng <strong className="text-green-600 dark:text-green-400">{RARITY_COST[confirmCard.rarity || 'N']} Bụi sao</strong> để đổi lấy thẻ <br/>
-                <strong className={cn("text-lg italic", RARITY_STYLE[confirmCard.rarity || 'N'])}>{confirmCard.title}</strong> không?
+                <strong className={cn("text-lg italic", getCardRarityToken(confirmCard.rarity).textClass)}>{confirmCard.title}</strong> không?
               </p>
               <div className="flex w-full gap-3">
                 <button disabled={isExchanging} onClick={() => setConfirmCard(null)} className="flex-1 py-3 rounded-xl bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300 font-bold hover:bg-slate-200 dark:hover:bg-slate-700 transition-colors">Hủy</button>

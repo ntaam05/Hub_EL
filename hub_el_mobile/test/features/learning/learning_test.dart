@@ -141,6 +141,9 @@ class MockLearningRepository implements ILearningRepository {
 
   bool quizShouldFail = false;
   String quizFailMessage = 'Không đủ năng lượng AI';
+  final Map<String, String> _mockSessionVideo = {};
+  final Map<String, Map<String, String>> _mockAnswers = {};
+  final Map<String, int> _mockDifficulty = {};
 
   @override
   Future<ApiResult<QuizGeneratedEntity>> generateQuiz({
@@ -152,20 +155,27 @@ class MockLearningRepository implements ILearningRepository {
       return ApiFailure(message: quizFailMessage);
     }
     final generatedCount = mode == 'adaptive' ? 1 : count;
+    const sessionId = 'mock_session_1';
+    _mockSessionVideo[sessionId] = videoId;
+    _mockAnswers[sessionId] = {};
+    _mockDifficulty[sessionId] = 2;
+
     return ApiSuccess(
       QuizGeneratedEntity(
+        sessionId: sessionId,
         videoId: videoId,
         questionCount: generatedCount,
+        difficultyLevel: 2,
         questions: List.generate(
           generatedCount,
           (i) => QuizQuestionEntity(
+            id: 'q_${i + 1}',
             questionText: 'Câu hỏi mẫu số ${i + 1} về Flutter?',
             optionA: 'Lựa chọn A',
             optionB: 'Lựa chọn B',
             optionC: 'Lựa chọn C',
             optionD: 'Lựa chọn D',
-            correctAnswer: 'A',
-            explanation: 'Giải thích chi tiết cho câu hỏi ${i + 1}',
+            // Server không trả đáp án trước khi trả lời
           ),
         ),
       ),
@@ -173,23 +183,53 @@ class MockLearningRepository implements ILearningRepository {
   }
 
   @override
-  Future<ApiResult<QuizQuestionEntity>> generateNextQuestion({
-    required String videoId,
-    required int difficultyLevel,
-    List<String> previousQuestions = const [],
+  Future<ApiResult<QuizAnswerFeedbackEntity>> answerQuizQuestion({
+    required String sessionId,
+    required String questionId,
+    required String selectedOption,
   }) async {
     if (quizShouldFail) {
       return ApiFailure(message: quizFailMessage);
     }
+    final normalized = selectedOption.trim().toUpperCase();
+    final isCorrect = normalized == 'A';
+    _mockAnswers[sessionId] ??= {};
+    _mockAnswers[sessionId]![questionId] = normalized;
+    final currentDiff = _mockDifficulty[sessionId] ?? 2;
+    final nextDiff = isCorrect ? (currentDiff + 1).clamp(1, 5) : (currentDiff - 1).clamp(1, 5);
+    _mockDifficulty[sessionId] = nextDiff;
+
+    return ApiSuccess(
+      QuizAnswerFeedbackEntity(
+        sessionId: sessionId,
+        questionId: questionId,
+        selectedOption: normalized,
+        isCorrect: isCorrect,
+        correctAnswer: 'A',
+        explanation: 'Giải thích chi tiết cho $questionId',
+        nextDifficulty: nextDiff,
+      ),
+    );
+  }
+
+  @override
+  Future<ApiResult<QuizQuestionEntity>> generateNextQuestion({
+    required String sessionId,
+  }) async {
+    if (quizShouldFail) {
+      return ApiFailure(message: quizFailMessage);
+    }
+    final nextNum = (_mockAnswers[sessionId]?.length ?? 1) + 1;
+    final diff = _mockDifficulty[sessionId] ?? 2;
     return ApiSuccess(
       QuizQuestionEntity(
-        questionText: 'Câu hỏi tiếp theo (Mức $difficultyLevel)?',
+        id: 'q_$nextNum',
+        questionText: 'Câu hỏi tiếp theo (Mức $diff)?',
         optionA: 'Lựa chọn A',
         optionB: 'Lựa chọn B',
         optionC: 'Lựa chọn C',
         optionD: 'Lựa chọn D',
-        correctAnswer: 'A',
-        explanation: 'Giải thích chi tiết mức $difficultyLevel',
+        difficultyLevel: diff,
       ),
     );
   }
@@ -200,20 +240,19 @@ class MockLearningRepository implements ILearningRepository {
 
   @override
   Future<ApiResult<QuizResultEntity>> submitQuiz({
-    required String videoId,
+    required String sessionId,
     String? videoTitle,
     String? channelName,
-    required int score,
-    required int correctCount,
-    required int totalQuizzes,
-    dynamic questionsData,
   }) async {
     if (submitQuizShouldFail) {
       return const ApiFailure(message: 'Lỗi khi lưu kết quả bài thi');
     }
+    final answers = _mockAnswers[sessionId] ?? {};
+    final totalQuizzes = answers.length;
+    final correctCount = answers.values.where((v) => v == 'A').length;
     return ApiSuccess(
       QuizResultEntity(
-        score: score,
+        score: correctCount,
         correctCount: correctCount,
         totalQuizzes: totalQuizzes,
         earnedXP: mockEarnedXP,
@@ -622,17 +661,18 @@ void main() {
       expect(model.isPassed, true);
     });
 
-    test('18. SubmitQuizUseCase sends quiz result and returns ApiSuccess', () async {
+    test('18. SubmitQuizUseCase sends sessionId and returns ApiSuccess with server score', () async {
       final repo = MockLearningRepository();
+      await repo.generateQuiz(videoId: 'vid123', count: 3);
+      await repo.answerQuizQuestion(sessionId: 'mock_session_1', questionId: 'q_1', selectedOption: 'A');
+      await repo.answerQuizQuestion(sessionId: 'mock_session_1', questionId: 'q_2', selectedOption: 'A');
+      await repo.answerQuizQuestion(sessionId: 'mock_session_1', questionId: 'q_3', selectedOption: 'A');
       final useCase = SubmitQuizUseCase(repo);
 
       final result = await useCase(
-        videoId: 'vid123',
+        sessionId: 'mock_session_1',
         videoTitle: 'Flutter Architecture',
         channelName: 'Flutter Team',
-        score: 3,
-        correctCount: 3,
-        totalQuizzes: 3,
       );
 
       expect(result, isA<ApiSuccess<QuizResultEntity>>());

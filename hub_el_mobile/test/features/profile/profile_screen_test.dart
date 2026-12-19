@@ -70,7 +70,8 @@ void main() {
       ),
     );
 
-    await tester.pumpAndSettle();
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 100));
 
     expect(find.text('Hồ Sơ Cá Nhân'), findsOneWidget);
     expect(find.text('Hoàng Nhật Tâm'), findsOneWidget);
@@ -81,7 +82,7 @@ void main() {
     expect(find.text('Chào mừng bạn đến với Hub-EL Native'), findsOneWidget);
     expect(find.text('Tiếng Anh'), findsOneWidget);
     expect(find.text('Lập trình'), findsOneWidget);
-    expect(find.text('Chỉnh sửa thông tin cá nhân'), findsOneWidget);
+    expect(find.text('Chỉnh sửa hồ sơ'), findsOneWidget);
     expect(find.text('Bảo mật & Đổi mật khẩu'), findsOneWidget);
     expect(find.text('Cài đặt ứng dụng'), findsOneWidget);
   });

@@ -1,103 +1,74 @@
 import { NextResponse } from "next/server";
-import { verifyToken } from "@/lib/jwt";
-import { generateNextAdaptiveQuestionAction } from "@/actions/quiz/ai";
+import { authenticateActiveApiRequest } from "@/lib/api-auth";
+import { generateNextAdaptiveQuestionService } from "@/services/quiz.service";
 
-function extractUserId(req: Request): { userId: string | null; errorResponse: NextResponse | null } {
-  const authHeader = req.headers.get("authorization");
-  if (!authHeader || !authHeader.startsWith("Bearer ")) {
-    return {
-      userId: null,
-      errorResponse: NextResponse.json(
-        {
-          success: false,
-          error: {
-            code: "UNAUTHORIZED",
-            message: "Thiếu Bearer Token trong Authorization Header!",
-          },
-        },
-        { status: 401 }
-      ),
-    };
-  }
-
-  const token = authHeader.substring(7).trim();
-  try {
-    const decoded: any = verifyToken(token);
-    return { userId: decoded.id, errorResponse: null };
-  } catch (err: any) {
-    return {
-      userId: null,
-      errorResponse: NextResponse.json(
-        {
-          success: false,
-          error: {
-            code: err.message === "TOKEN_EXPIRED" ? "TOKEN_EXPIRED" : "INVALID_TOKEN",
-            message: err.message === "TOKEN_EXPIRED" ? "Phiên đăng nhập đã hết hạn!" : "Token xác thực không hợp lệ!",
-          },
-        },
-        { status: 401 }
-      ),
-    };
+function statusForErrorCode(code?: string): number {
+  switch (code) {
+    case "UNAUTHORIZED":
+      return 401;
+    case "FORBIDDEN":
+      return 403;
+    case "NOT_FOUND":
+      return 404;
+    case "CONCURRENT_CONFLICT":
+      return 409;
+    default:
+      return 400;
   }
 }
 
 // POST /api/v1/videos/quiz/next
 export async function POST(req: Request) {
   try {
-    const { userId, errorResponse } = extractUserId(req);
-    if (errorResponse) return errorResponse;
+    const auth = await authenticateActiveApiRequest(req);
+    if (auth.errorResponse) return auth.errorResponse;
 
     const body = await req.json();
-    const { videoId, difficultyLevel = 2, previousQuestions = [] } = body;
+    const { sessionId } = body ?? {};
 
-    if (!videoId || typeof videoId !== "string") {
+    if (!sessionId || typeof sessionId !== "string") {
       return NextResponse.json(
         {
           success: false,
           error: {
-            code: "MISSING_VIDEO_ID",
-            message: "Thiếu trường videoId hợp lệ trong request body!",
+            code: "MISSING_SESSION_ID",
+            message: "Thiếu trường sessionId hợp lệ trong request body!",
           },
         },
         { status: 400 }
       );
     }
 
-    const result = await generateNextAdaptiveQuestionAction(
-      userId!,
-      videoId,
-      Number(difficultyLevel) || 2,
-      Array.isArray(previousQuestions) ? previousQuestions.map(String) : []
-    );
+    const result = await generateNextAdaptiveQuestionService({
+      userId: auth.userId,
+      sessionId,
+    });
 
     if (!result.success) {
       return NextResponse.json(
         {
           success: false,
           error: {
-            code: "NEXT_QUESTION_FAILED",
+            code: result.code || "NEXT_QUESTION_FAILED",
             message: result.error || "Không thể tạo câu hỏi tiếp theo.",
           },
         },
-        { status: 400 }
+        { status: statusForErrorCode(result.code) }
       );
     }
 
     return NextResponse.json({
       success: true,
-      data: {
-        question: result.data,
-        difficultyLevel: result.difficultyLevel,
-      },
+      data: result.data,
     });
-  } catch (error: any) {
+  } catch (error: unknown) {
     console.error("POST /api/v1/videos/quiz/next Error:", error);
     return NextResponse.json(
       {
         success: false,
         error: {
           code: "SERVER_ERROR",
-          message: error.message || "Lỗi máy chủ khi tạo câu hỏi tiếp theo.",
+          message: error instanceof Error ? error.message : "Lỗi máy chủ khi tạo câu hỏi tiếp theo.",
         },
       },
       { status: 500 }

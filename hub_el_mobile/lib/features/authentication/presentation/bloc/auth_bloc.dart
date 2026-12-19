@@ -1,8 +1,7 @@
 import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:google_sign_in/google_sign_in.dart';
 import '../../../../core/constants/app_environment.dart';
-import '../../../../core/network/connectivity_service.dart';
-import '../../../../core/storage/offline_cache_service.dart';
+import '../../../../core/storage/remember_me_storage_service.dart';
 import '../../domain/usecases/check_auth_status_usecase.dart';
 import '../../domain/usecases/forgot_password_usecase.dart';
 import '../../domain/usecases/google_sign_in_usecase.dart';
@@ -22,6 +21,7 @@ class AuthBloc extends Bloc<AuthEvent, AuthState> {
   final VerifyResetPasswordUseCase verifyResetPasswordUseCase;
   final GoogleSignInUseCase googleSignInUseCase;
   final GoogleSignIn googleSignIn;
+  final IRememberMeStorage rememberMeStorage;
 
   AuthBloc({
     required this.loginUseCase,
@@ -32,11 +32,13 @@ class AuthBloc extends Bloc<AuthEvent, AuthState> {
     required this.verifyResetPasswordUseCase,
     required this.googleSignInUseCase,
     GoogleSignIn? googleSignIn,
+    IRememberMeStorage? rememberMeStorage,
   })  : googleSignIn = googleSignIn ??
             GoogleSignIn(
               serverClientId: AppConfig.googleServerClientId,
               scopes: ['email', 'profile'],
             ),
+        rememberMeStorage = rememberMeStorage ?? RememberMeStorageService(),
         super(const AuthInitial()) {
     on<AuthCheckRequested>(_onCheckRequested);
     on<AuthLoginSubmitted>(_onLoginSubmitted);
@@ -73,8 +75,17 @@ class AuthBloc extends Bloc<AuthEvent, AuthState> {
         }
       },
       onFailure: (failure) {
+        const transientCodes = {
+          'NO_INTERNET',
+          'CONNECTION_TIMEOUT',
+          'SEND_TIMEOUT',
+          'RECEIVE_TIMEOUT',
+          'CONNECTION_ERROR',
+        };
         if (failure.code == 'USER_BANNED') {
           emit(AuthBanned(reason: failure.message));
+        } else if (transientCodes.contains(failure.code)) {
+          emit(AuthFailure(message: failure.message, code: failure.code));
         } else {
           emit(const Unauthenticated());
         }
@@ -86,28 +97,29 @@ class AuthBloc extends Bloc<AuthEvent, AuthState> {
     AuthLoginSubmitted event,
     Emitter<AuthState> emit,
   ) async {
-    emit(const AuthLoading(message: 'Đang đăng nhập...'));
-    final offlineCache = OfflineCacheService();
-    if (event.rememberMe && event.email.trim().isNotEmpty) {
-      await offlineCache.saveRememberedEmail(event.email.trim());
-    } else if (!event.rememberMe) {
-      await offlineCache.clearRememberedEmail();
+    final trimmedEmail = event.email.trim();
+    if (!event.rememberMe) {
+      await rememberMeStorage.clearRememberedEmail();
     }
 
+    emit(const AuthLoading(message: 'Đang đăng nhập...'));
     final result = await loginUseCase(
-      email: event.email,
+      email: trimmedEmail,
       password: event.password,
     );
 
-    result.fold(
-      onSuccess: (user, _) {
+    await result.fold(
+      onSuccess: (user, _) async {
         if (user.isBanned) {
           emit(const AuthBanned(reason: 'Tài khoản của bạn đã bị khóa!'));
         } else {
+          if (event.rememberMe) {
+            await rememberMeStorage.saveRememberedEmail(trimmedEmail);
+          }
           emit(Authenticated(user: user));
         }
       },
-      onFailure: (failure) {
+      onFailure: (failure) async {
         if (failure.code == 'USER_BANNED') {
           emit(AuthBanned(reason: failure.message));
         } else {
@@ -157,29 +169,8 @@ class AuthBloc extends Bloc<AuthEvent, AuthState> {
   ) async {
     try {
       emit(const AuthLoading(message: 'Đang kết nối tài khoản Google...'));
-      
-      // 1. Nếu có email được truyền trực tiếp (chế độ direct/fallback)
-      if (event.email != null && event.email!.isNotEmpty) {
-        final result = await googleSignInUseCase(
-          email: event.email!,
-          name: event.name ?? 'Google User',
-          image: event.image,
-        );
 
-        result.fold(
-          onSuccess: (user, _) => emit(Authenticated(user: user)),
-          onFailure: (failure) {
-            if (failure.code == 'USER_BANNED') {
-              emit(AuthBanned(reason: failure.message));
-            } else {
-              emit(AuthFailure(message: failure.message, code: failure.code));
-            }
-          },
-        );
-        return;
-      }
-
-      // 2. Chạy luồng Native Google Sign In
+      // Chạy luồng Native Google Sign In
       try {
         await googleSignIn.signOut();
       } catch (_) {}
@@ -192,14 +183,16 @@ class AuthBloc extends Bloc<AuthEvent, AuthState> {
       }
 
       final googleAuth = await googleUser.authentication;
-      final idToken = googleAuth.idToken;
+      final idToken = googleAuth.idToken?.trim();
+      if (idToken == null || idToken.isEmpty) {
+        emit(const AuthFailure(
+          message: 'Không lấy được Google ID Token hợp lệ. Vui lòng kiểm tra cấu hình Google Sign-In.',
+          code: 'GOOGLE_ID_TOKEN_MISSING',
+        ));
+        return;
+      }
 
-      final result = await googleSignInUseCase(
-        email: googleUser.email,
-        name: googleUser.displayName,
-        image: googleUser.photoUrl,
-        idToken: idToken,
-      );
+      final result = await googleSignInUseCase(idToken: idToken);
 
       result.fold(
         onSuccess: (user, _) => emit(Authenticated(user: user)),
@@ -221,13 +214,7 @@ class AuthBloc extends Bloc<AuthEvent, AuthState> {
           message: 'Google OAuth trên Android yêu cầu đăng ký SHA-1 và Package Name trên Google Cloud Console.',
         ));
       } else if (errorStr.contains('network_error') || errorStr.contains('7')) {
-        ConnectivityService.instance.setOffline(true);
-        final cachedUser = await OfflineCacheService().getCachedUser();
-        if (cachedUser != null) {
-          emit(Authenticated(user: cachedUser));
-        } else {
-          emit(const AuthFailure(message: 'Lỗi kết nối mạng khi xác thực với Google.', code: 'GOOGLE_SIGN_IN_FAILED'));
-        }
+        emit(const AuthFailure(message: 'Lỗi kết nối mạng khi xác thực với Google.', code: 'GOOGLE_SIGN_IN_FAILED'));
       } else {
         emit(AuthFailure(message: 'Đăng nhập Google thất bại: $e', code: 'GOOGLE_SIGN_IN_FAILED'));
       }
@@ -340,11 +327,7 @@ class AuthBloc extends Bloc<AuthEvent, AuthState> {
           emit(Authenticated(user: user));
         }
       },
-      onFailure: (failure) {
-        if (failure.code == 'SESSION_KICKED') {
-          add(const AuthLogoutRequested());
-        }
-      },
+      onFailure: (_) {},
     );
   }
 }

@@ -6,7 +6,7 @@ abstract class SettingsRepository {
   Future<ApiResult<SecurityInfoEntity>> getSecurityInfo();
 
   /// Gửi mã xác thực OTP qua email
-  Future<ApiResult<String>> sendOtp();
+  Future<ApiResult<String>> sendOtp({String? purpose});
 
   /// Xác thực mã OTP 6 số
   Future<ApiResult<String>> verifyOtp(String code);
@@ -33,7 +33,7 @@ abstract class SettingsRepository {
   Future<ApiResult<String>> submitFeedback(String content, {String? category});
 
   /// Xóa tài khoản vĩnh viễn
-  Future<ApiResult<String>> deleteAccount();
+  Future<ApiResult<String>> deleteAccount({String? password, String? otpCode});
 
   /// Lấy danh mục sở thích từ hệ thống
   Future<ApiResult<List<String>>> getInterestTags();

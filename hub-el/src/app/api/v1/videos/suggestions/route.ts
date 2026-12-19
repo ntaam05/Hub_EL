@@ -1,6 +1,6 @@
 import { NextResponse } from "next/server";
-import { verifyToken } from "@/lib/jwt";
-import { getSearchSuggestionsAction } from "@/actions/video/video";
+import { verifyAccessToken } from "@/lib/jwt";
+import { getSearchSuggestionsService } from "@/services/video-actions.service";
 
 export async function GET(req: Request) {
   try {
@@ -8,7 +8,7 @@ export async function GET(req: Request) {
     const authHeader = req.headers.get("authorization");
     if (authHeader && authHeader.startsWith("Bearer ")) {
       try {
-        const decoded: any = verifyToken(authHeader.substring(7).trim());
+        const decoded = verifyAccessToken(authHeader.substring(7).trim());
         userId = decoded?.id;
       } catch {
         // Cho phép tiếp tục với gợi ý chung nếu token không hợp lệ
@@ -18,7 +18,7 @@ export async function GET(req: Request) {
     const { searchParams } = new URL(req.url);
     const query = searchParams.get("q") || "";
 
-    const result = await getSearchSuggestionsAction(userId, query);
+    const result = await getSearchSuggestionsService(userId, query);
 
     return NextResponse.json({
       success: true,

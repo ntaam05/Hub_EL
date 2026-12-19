@@ -25,13 +25,10 @@ abstract class IAuthRemoteDataSource {
   Future<ApiResult<UserModel>> getCurrentUser();
 
   Future<ApiResult<AuthModel>> googleSignIn({
-    required String email,
-    String? name,
-    String? image,
-    String? idToken,
+    required String idToken,
   });
 
-  Future<ApiResult<void>> logout();
+  Future<ApiResult<void>> logout({String? refreshToken});
 
   Future<ApiResult<void>> forgotPassword({
     required String email,
@@ -118,28 +115,23 @@ class AuthRemoteDataSource implements IAuthRemoteDataSource {
 
   @override
   Future<ApiResult<AuthModel>> googleSignIn({
-    required String email,
-    String? name,
-    String? image,
-    String? idToken,
+    required String idToken,
   }) async {
-    final data = <String, dynamic>{'email': email.trim()};
-    if (name != null) data['name'] = name;
-    if (image != null) data['image'] = image;
-    if (idToken != null) data['idToken'] = idToken;
-
     return dioClient.post<AuthModel>(
       ApiEndpoints.google,
-      data: data,
+      data: {'idToken': idToken},
       options: Options(extra: {'requiresAuth': false}),
       fromJson: (json) => AuthModel.fromJson(json as Map<String, dynamic>),
     );
   }
 
   @override
-  Future<ApiResult<void>> logout() async {
+  Future<ApiResult<void>> logout({String? refreshToken}) async {
     return dioClient.post<void>(
       ApiEndpoints.logout,
+      data: (refreshToken != null && refreshToken.isNotEmpty)
+          ? {'refreshToken': refreshToken}
+          : null,
     );
   }
 
