@@ -408,26 +408,6 @@ class _LoginScreenState extends State<LoginScreen> {
                           );
                         },
                       ),
-                      AppSpacing.gapV12,
-
-                      // NÚT VÀO CHẾ ĐỘ NGOẠI TUYẾN (KHI MẤT MẠNG)
-                      TextButton.icon(
-                        onPressed: isLoading
-                            ? null
-                            : () {
-                                context.read<AuthBloc>().add(
-                                  AuthLoginSubmitted(
-                                    email: _emailController.text.trim(),
-                                    password: _passwordController.text,
-                                  ),
-                                );
-                              },
-                        icon: const Icon(LucideIcons.wifiOff, size: 15),
-                        label: const Text(
-                          'Vào chế độ Ngoại tuyến (Ôn tập Offline)',
-                          style: TextStyle(fontWeight: FontWeight.w600, fontSize: 13),
-                        ),
-                      ),
                       AppSpacing.gapV20,
 
                       // LINK ĐĂNG KÝ
