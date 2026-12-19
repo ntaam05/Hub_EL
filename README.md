@@ -1,6 +1,26 @@
 # Hub-EL — Nền Tảng Học Tập Trực Tuyến Tương Tác & Gamification
 
-Dự án monorepo chứa toàn bộ mã nguồn hệ sinh thái **Hub-EL**, bao gồm ứng dụng Web/Backend (**Next.js 16**, Prisma, Socket.IO), **Pronunciada Python Sidecar** (chấm phát âm tiếng Anh cục bộ) và ứng dụng di động Native (**Flutter Android**, Clean Architecture + BLoC/Cubit).
+Dự án monorepo chứa toàn bộ mã nguồn hệ sinh thái **Hub-EL**, bao gồm ứng dụng Web/Backend (**Next.js 16**, Prisma, Microsoft SQL Server, Socket.IO), **Pronunciada Python Sidecar** (chấm phát âm tiếng Anh cục bộ) và ứng dụng di động Native (**Flutter Android**, Clean Architecture + BLoC/Cubit).
+
+---
+
+## ✨ Tính Năng Nổi Bật (Web & Mobile)
+
+- **Học qua Video YouTube & AI Quiz**: Tìm kiếm, dán link YouTube hoặc học theo khóa học (Playlist), theo dõi tiến độ xem, tự động sinh câu hỏi trắc nghiệm bằng Gemini AI, lưu lịch sử làm bài và ôn tập lại trong **Góc Luyện Tập** (`/quizzes`, `/historyquizz`).
+- **Phân Tích Học Tập Thích Ứng (Adaptive Learning)**:
+  - Theo dõi tỉ lệ thành thạo (`%`) riêng cho từng video/chủ đề và biểu đồ tiến bộ theo từng lần học.
+  - **Trợ lý học tập AI** phân tích toàn bộ các bài quiz đã làm, chỉ ra thứ tự ưu tiên ôn tập và hướng dẫn ôn tập cụ thể.
+  - **Gợi ý cho bạn** bám sát hướng dẫn của AI kèm tìm thêm video liên quan trên YouTube.
+  - Mục **Cần cải thiện** có nút **Cải thiện** mở thẳng tới bài tập tương ứng trong Góc Luyện Tập (được làm nổi bật), cho phép làm lại và tự động đánh giá lại `%` thành thạo.
+- **Wiki Tri Thức, Gacha & Luyện Phát Âm AI**:
+  - Quay thẻ Wiki (có hệ thống Pity & đổi Bụi Sao), học đọc hiểu và lưu từ vựng đa ngôn ngữ vào **Kho Từ Vựng**.
+  - **Luyện phát âm tiếng Anh AI**: nghe phát âm mẫu, ghi âm trực tiếp và chấm điểm từng âm vị qua **Pronunciada Sidecar** (local miễn phí) hoặc **Azure Speech**.
+- **Trung Tâm Thông Báo (Notification Center)**:
+  - Chuông thông báo + badge số chưa đọc trên thanh header (Web & Mobile) và trang `/notifications`, cập nhật realtime qua Socket.IO.
+  - Phân loại rõ ràng: *Phần thưởng* (xem video, làm quiz, nhiệm vụ ngày, duyệt báo cáo +5 xu), *Học tập* (thăng cấp, nắm vững chủ đề), *Cửa hàng & Wiki* (mua gói PRO/Ngọc, đổi vật phẩm, roll thẻ hiếm), *Xã hội* (kết bạn) và *Hệ thống*.
+- **Cộng Đồng, Bảng Xếp Hạng & Gamification**: Chat realtime 1-1 / nhóm, tặng thẻ Wiki, chuỗi ngày học (Streak + Streak Freeze), nhiệm vụ hằng ngày, thành tựu/huy hiệu, cửa hàng vật phẩm và thanh toán MoMo.
+- **Kiểm Duyệt Video & Thưởng Báo Cáo (+5 xu)**: Người dùng báo cáo video vi phạm kèm mô tả chi tiết (Web & Mobile); Admin duyệt cấm video sẽ tự động thưởng `+5 xu` và gửi thông báo cho người báo cáo.
+- **Chế độ Ngoại tuyến & Ghi nhớ đăng nhập**: Hỗ trợ ôn tập khi mất mạng trên Mobile và tùy chọn **Ghi nhớ tôi (Remember Me)** đồng bộ trên cả Web và Mobile.
 
 ---
 
@@ -14,7 +34,7 @@ Hub_EL/
 │   ├── prisma/                              # schema.prisma & Migrations cho Microsoft SQL Server
 │   ├── scripts/
 │   │   ├── pronunciada-sidecar/             # Sidecar Python luyện phát âm (127.0.0.1:8001) + requirements.txt
-│   │   └── test_*.ts                        # Kịch bản kiểm thử Backend / Security / Pronunciation
+│   │   └── test_*.ts                        # Kịch bản kiểm thử Backend / Adaptive / Security / Pronunciation
 │   ├── docs/                                # Đặc tả & báo cáo kỹ thuật Web/Backend
 │   ├── package.json                         # Dependencies Node.js
 │   └── .env.example                         # Mẫu biến môi trường dùng chung (không chứa secret)
@@ -22,7 +42,7 @@ Hub_EL/
 ├── hub_el_mobile/                           # Ứng dụng di động Flutter Android
 │   ├── lib/                                 # Mã nguồn Dart (core, features, shared)
 │   ├── test/                                # Unit & Widget tests Flutter
-│   ├── android/                             # Cấu hình Native Android (JDK 17, Gradle, Manifest)
+│   ├── android/                             # Cấu hình Native Android (JDK 17, Gradle, Manifest, Hub-EL Icon)
 │   ├── docs/                                # API Contract, Design System & tài liệu kỹ thuật Mobile
 │   ├── pubspec.yaml                         # Dependencies Flutter (Dart ^3.13.3)
 │   └── README.md                            # Hướng dẫn setup Emulator, USB ADB Reverse & Google Sign-In SHA-1
@@ -46,14 +66,14 @@ Hub_EL/
 
 ---
 
-## 🚀 Hướng Dẫn Setup & Khởi Chạy Từ Đầu (Nhánh `TanThanh`)
+## 🚀 Hướng Dẫn Setup & Khởi Chạy Từ Đầu (Nhánh `main`)
 
 ### Bước 1: Clone repo & cài Backend / Web (`hub-el`)
 
 ```bash
-git clone <repo-url> Hub_EL
+git clone https://github.com/ntaam05/Hub_EL.git
 cd Hub_EL
-git checkout TanThanh
+git checkout main
 cd hub-el
 npm install
 ```
@@ -63,21 +83,25 @@ npm install
 - **Windows (PowerShell)**: `copy .env.example .env`
 - **Linux / macOS**: `cp .env.example .env`
 
-Cập nhật tối thiểu các biến sau trong `hub-el/.env`:
+Cập nhật tối thiểu các biến sau trong `hub-el/.env` (hoặc `hub-el/.env.local`):
 
-1. **`DATABASE_URL`**: Trỏ tới database SQL Server cục bộ của bạn (ví dụ `hub_el`).
+1. **`DATABASE_URL`**: Trỏ tới database SQL Server cục bộ của bạn (ví dụ `HubEL_DB`).
 2. **`AUTH_SECRET`**: Chạy `npx auth secret` để tự sinh khóa riêng cho máy bạn.
-3. **Redis (bắt buộc chọn 1 trong 2)**:
+3. **Feature Flags**:
+   - `FEATURE_ADAPTIVE="true"` *(bật Phân tích học tập Adaptive Learning)*
+   - `FEATURE_OFFLINE="true"` *(bật đồng bộ chế độ ngoại tuyến)*
+4. **Redis (bắt buộc chọn 1 trong 2)**:
    - *Có Redis local/Upstash*: Giữ `REDIS_URL="redis://localhost:6379"` (hoặc cấu hình `UPSTASH_REDIS_REST_URL` + `UPSTASH_REDIS_REST_TOKEN`).
    - *Không cài Redis (chỉ dev local)*: Comment `# REDIS_URL=...` và đặt `ALLOW_INSECURE_LOCAL_NO_REDIS="true"`. *(Nếu để `REDIS_URL` mà chưa bật Redis, các API yêu cầu auth/rate-limit sẽ trả HTTP `503 AUTH_SERVICE_UNAVAILABLE`.)*
-4. **Pronunciada Sidecar (luyện phát âm tiếng Anh cục bộ)**:
+5. **Pronunciada Sidecar (luyện phát âm tiếng Anh cục bộ)**:
    - `PRONUNCIATION_PROVIDER="pronunciada"`
    - `PRONUNCIADA_SERVER_URL="http://127.0.0.1:8001"`
-   - `PRONUNCIADA_INTERNAL_TOKEN="<token-bí-mật-riêng-của-máy-bạn>"` *(bắt buộc non-empty, mỗi thành viên tự sinh ngẫu nhiên)*
+   - `PRONUNCIADA_INTERNAL_TOKEN="<token-bí-mật-riêng-của-máy-bạn>"` *(bắt buộc non-empty)*
+   - `PRONUNCIADA_TIMEOUT_MS="5000"`
    - `PRONUNCIADA_AUTOSTART="true"`
-   - `PRONUNCIADA_STARTUP_TIMEOUT_MS="120000"` *(nên tăng lên `120000` ở lần chạy đầu để tải xong ~50 MB model ONNX)*
+   - `PRONUNCIADA_STARTUP_TIMEOUT_MS="120000"` *(nên để `120000` ở lần chạy đầu để tải xong ~50 MB model ONNX)*
    - `PRONUNCIADA_CACHE` *(tùy chọn; nếu bỏ trống Sidecar dùng thư mục temp cục bộ của hệ điều hành)*
-5. **Tùy chọn theo tính năng test**: `GEMINI_API_KEYS`, `YOUTUBE_API_KEYS`, `AUTH_GOOGLE_ID` / `AUTH_GOOGLE_SECRET`, `EMAIL_USER` / `EMAIL_PASS`.
+6. **Tùy chọn theo tính năng**: `GEMINI_API_KEYS`, `YOUTUBE_API_KEYS`, `AUTH_GOOGLE_ID` / `AUTH_GOOGLE_SECRET`, `EMAIL_USER` / `EMAIL_PASS`, `MOMO_*`.
 
 > ⚠️ **Lưu ý cách nạp `.env` và `.env.local` trong `server.js`**: `server.js` nạp `.env` trước rồi `.env.local` sau **không ghi đè** biến đã tồn tại. Không khai báo trùng key (đặc biệt để giá trị rỗng ở `.env` rồi định nghĩa lại ở `.env.local`).
 
@@ -86,15 +110,16 @@ Cập nhật tối thiểu các biến sau trong `hub-el/.env`:
 ```bash
 cd hub-el
 npx prisma generate
-npx prisma migrate deploy
+npx prisma db push
+# Hoặc chạy theo migration có sẵn: npx prisma migrate deploy
 ```
 
 ### Bước 4: Tạo Python virtualenv & cài dependencies Pronunciada Sidecar
 
-**Windows (PowerShell):**
+**Windows (PowerShell — yêu cầu Python 3.10–3.13, khuyến nghị 3.11):**
 ```powershell
 cd hub-el
-python -m venv scripts\pronunciada-sidecar\.venv
+py -3.11 -m venv scripts\pronunciada-sidecar\.venv
 .\scripts\pronunciada-sidecar\.venv\Scripts\python.exe -m pip install --upgrade pip
 .\scripts\pronunciada-sidecar\.venv\Scripts\python.exe -m pip install -r scripts\pronunciada-sidecar\requirements.txt
 ```
@@ -112,8 +137,8 @@ python3 -m venv scripts/pronunciada-sidecar/.venv
 
 ```bash
 cd hub-el
-node server.js
-# hoặc: npm run dev
+npm run dev
+# hoặc: node server.js
 ```
 
 - **Web, REST API & Socket.IO**: `http://localhost:3000`
@@ -142,7 +167,6 @@ flutter pub get
 Xem chi tiết tại [hub_el_mobile/README.md](hub_el_mobile/README.md).
 
 ---
-
 
 ## 🧪 Kiểm Thử Cơ Bản
 
