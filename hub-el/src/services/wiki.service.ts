@@ -67,6 +67,7 @@ export async function getWikiManagementService(userId: string): Promise<{
         isCompleted: true,
         canShareCount: true,
         source: true,
+        aiContent: true,
       },
     });
 
@@ -76,17 +77,18 @@ export async function getWikiManagementService(userId: string): Promise<{
       inventoryMap.set(inv.cardId, inv);
     }
 
-    // 3. Kết hợp dữ liệu: Thẻ đã sở hữu và Thẻ chưa sở hữu
+    // 3. Kết hợp dữ liệu: Thẻ đã sở hữu và Thẻ chưa sở hữu (tách biệt theo từng user)
     const combinedData: WikiInventoryItemDTO[] = allCards.map((card) => {
       const inv = inventoryMap.get(card.id);
       const isOwned = !!inv;
+      const userStar = inv ? inv.currentStar : 0;
 
       return {
         id: inv ? inv.id : null,
         cardId: card.id,
         isOwned,
         acquiredAt: inv ? inv.acquiredAt : null,
-        currentStar: inv ? inv.currentStar : 0,
+        currentStar: userStar,
         isNew: inv ? inv.isNew : false,
         isCompleted: inv ? inv.isCompleted : false,
         canShareCount: inv ? inv.canShareCount : 0,
@@ -97,9 +99,9 @@ export async function getWikiManagementService(userId: string): Promise<{
           rarity: card.rarity,
           imageUrl: card.imageUrl,
           wikiUrl: card.wikiUrl,
-          aiContent: card.aiContent,
+          aiContent: isOwned ? (inv.aiContent ?? card.aiContent) : "Chưa generate",
           totalStars: card.totalStars,
-          awakenedStars: card.awakenedStars,
+          awakenedStars: userStar,
           contentText: card.contentText,
           // Bảo mật: Chỉ trả về lịch sử thi của đúng user này, loại bỏ các trường nhạy cảm
           attempts: isOwned

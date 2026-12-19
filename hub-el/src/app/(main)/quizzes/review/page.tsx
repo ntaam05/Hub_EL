@@ -7,17 +7,18 @@ import {
   Loader2, Zap, CheckCircle, AlertTriangle, 
   ArrowLeft, Trophy, Award, Clock, XCircle, Star
 } from 'lucide-react';
-import { generateTopicReviewAction, saveSummaryScoreAction } from '@/actions/quiz/attempt';
-import { updateTaskProgressAction } from '@/actions/quests/progress';
+import { generateTopicReviewAction, submitTopicReviewSessionAction } from '@/actions/quiz/attempt';
+import { dispatchAuthoritativeUserSync } from '@/lib/user-sync-events';
 
 export default function ReviewQuizPage() {
   const searchParams = useSearchParams();
   const playlistId = searchParams.get('topic');
   const router = useRouter();
-  const { data: session } = useSession();
+  const { data: session, status } = useSession();
   const initialized = useRef(false);
 
   const [quizzes, setQuizzes] = useState<any[]>([]);
+  const [reviewSessionId, setReviewSessionId] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
   const [userAnswers, setUserAnswers] = useState<any>({});
   const [hasSubmitted, setHasSubmitted] = useState(false);
@@ -29,29 +30,33 @@ export default function ReviewQuizPage() {
 
   // 1. GỌI AI TẠO ĐỀ TỔNG HỢP
   useEffect(() => {
+    if (status === 'loading') return;
+    if (!playlistId || status === 'unauthenticated' || !session?.user?.id) {
+      setLoading(false);
+      return;
+    }
+
     const initQuiz = async () => {
-      // 🚨 NẾU ĐÃ CHẠY RỒI (initialized.current === true) THÌ DỪNG LẠI NGAY!
-      if (!playlistId || !session?.user?.id || initialized.current) return; 
-      
+      if (initialized.current) return;
       initialized.current = true; // Khóa cửa lại, không cho chạy lần 2
 
       try {
-        const res = await generateTopicReviewAction({ 
-            topic: playlistId,
-            userId: session.user.id 
+        const res = await generateTopicReviewAction({
+          topic: playlistId,
         });
-        if (res.success && res.data) setQuizzes(res.data);
+        if (res.success && res.data) {
+          setQuizzes(res.data);
+          setReviewSessionId(res.sessionId ?? null);
+        }
       } catch (err) {
         console.error(err);
       } finally {
         setLoading(false);
       }
     };
-    
-    if (session?.user?.id) {
-        initQuiz();
-    }
-  }, [playlistId, session]);
+
+    initQuiz();
+  }, [playlistId, session?.user?.id, status]);
 
   // 2. LOGIC ĐẾM NGƯỢC THỜI GIAN
   useEffect(() => {
@@ -64,11 +69,11 @@ export default function ReviewQuizPage() {
 
   // 3. TỰ ĐỘNG NỘP BÀI KHI HẾT GIỜ
   useEffect(() => {
-    if (timeLeft === 0 && !hasSubmitted) {
+    if (timeLeft === 0 && !hasSubmitted && reviewSessionId) {
       alert("Đã hết 30 phút! Hệ thống đang tự động thu bài.");
-      handleSubmit();
+      handleSubmit(true);
     }
-  }, [timeLeft, hasSubmitted]);
+  }, [timeLeft, hasSubmitted, reviewSessionId]);
 
   // ĐỊNH DẠNG THỜI GIAN
   const minutes = Math.floor(timeLeft / 60);
@@ -76,32 +81,57 @@ export default function ReviewQuizPage() {
   const timeDisplay = `${minutes.toString().padStart(2, '0')}:${seconds.toString().padStart(2, '0')}`;
   const isTimeRunningOut = timeLeft <= 300;
 
-  // 4. XỬ LÝ NỘP BÀI
-  const handleSubmit = async () => {
-    let correct = 0;
-    quizzes.forEach((q, i) => {
-      if (userAnswers[i] === q.correctAnswer) correct++; 
-    });
+  // 4. XỬ LÝ NỘP BÀI (Chấm điểm server-side qua QuizSession)
+  const handleSubmit = async (isTimeout: boolean = false) => {
+    if (!session?.user?.id || !playlistId || !reviewSessionId || isSubmitting || hasSubmitted) return;
 
-    const score = quizzes.length > 0 ? Math.round((correct / quizzes.length) * 100) : 0;
-    
-    let grade = "Trung bình";
-    if (score >= 90) grade = "Xuất sắc";
-    else if (score >= 80) grade = "Giỏi";
-    else if (score >= 60) grade = "Khá";
+    const answers = quizzes
+      .map((q, i) => ({
+        questionId: String(q.id || ''),
+        selectedOption: userAnswers[i],
+      }))
+      .filter((a) => a.questionId && typeof a.selectedOption === 'string' && a.selectedOption.length > 0);
 
-    setFinalResult({ score, correct, grade });
-    setHasSubmitted(true);
+    setIsSubmitting(true);
+    try {
+      const res = await submitTopicReviewSessionAction({
+        sessionId: reviewSessionId,
+        playlistId,
+        answers,
+        isTimeout,
+      });
 
-    if (session?.user?.id && playlistId) {
-      setIsSubmitting(true);
-      await saveSummaryScoreAction(session.user.id, playlistId, score);
-      updateTaskProgressAction(session.user.id, "QUIZ_ATTEMPT", quizzes.length);
-      if (correct > 0) {
-          updateTaskProgressAction(session.user.id, "QUIZ_CORRECT", correct);
+      if (res.success && res.data) {
+        const reviewMap = new Map(res.data.reviewItems.map((item) => [item.questionId, item]));
+        setQuizzes((prev) =>
+          prev.map((q) => {
+            const graded = reviewMap.get(String(q.id));
+            return graded
+              ? {
+                  ...q,
+                  correctAnswer: graded.correctAnswer,
+                  explanation: graded.explanation,
+                }
+              : q;
+          })
+        );
+        setFinalResult({
+          score: res.data.score,
+          correct: res.data.correct,
+          grade: res.data.grade,
+        });
+        setHasSubmitted(true);
+        dispatchAuthoritativeUserSync({
+          quizCompleted: true,
+          triggerAchievementsCheck: true,
+        });
+      } else {
+        alert(res.error || "Không thể nộp bài thi tổng kết!");
       }
+    } catch {
+      alert("Lỗi kết nối khi nộp bài thi!");
+    } finally {
       setIsSubmitting(false);
-      window.dispatchEvent(new Event('quizCompleted'));
     }
   };
 
@@ -115,8 +145,14 @@ export default function ReviewQuizPage() {
   if (quizzes.length === 0) return (
     <div className="text-center mt-20 px-4">
       <AlertTriangle className="w-12 h-12 md:w-16 md:h-16 text-red-500 mx-auto mb-4" />
-      <h2 className="text-xl md:text-2xl font-bold text-white">Lỗi tạo bài tập</h2>
-      <p className="text-sm md:text-base text-slate-400 mt-2">Hệ thống AI đang bảo trì. Vui lòng thử lại sau nhé!</p>
+      <h2 className="text-xl md:text-2xl font-bold text-white">
+        {!playlistId ? 'Chưa chọn khóa học để ôn tập' : 'Lỗi tạo bài tập'}
+      </h2>
+      <p className="text-sm md:text-base text-slate-400 mt-2">
+        {!playlistId
+          ? 'Vui lòng mở Bài thi cuối khóa từ trang chi tiết một khóa học.'
+          : 'Hệ thống AI đang bảo trì. Vui lòng thử lại sau nhé!'}
+      </p>
       <button onClick={() => router.back()} className="mt-6 px-6 md:px-8 py-2.5 md:py-3 text-sm md:text-base bg-[#00f2ff] text-black font-black hover:bg-[#00d4ff] rounded-xl md:rounded-2xl transition-all shadow-lg shadow-[#00f2ff]/20">Quay lại</button>
     </div>
   );
@@ -268,7 +304,7 @@ export default function ReviewQuizPage() {
       {!hasSubmitted && Object.keys(userAnswers).length > 0 && (
         <div className="fixed bottom-20 md:bottom-8 left-1/2 -translate-x-1/2 w-full max-w-sm px-4 z-50">
           <button 
-            onClick={handleSubmit}
+            onClick={() => handleSubmit(false)}
             disabled={isSubmitting}
             className="w-full py-3.5 md:py-5 bg-[#00f2ff] text-black rounded-xl md:rounded-full font-black text-base md:text-lg hover:scale-105 active:scale-95 transition-all flex items-center justify-center gap-2 md:gap-3 shadow-[0_10px_40px_rgba(0,242,255,0.4)]"
           >

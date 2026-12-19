@@ -1,12 +1,12 @@
 import { NextResponse } from "next/server";
-import { authenticateApiRequest } from "@/lib/api-auth";
+import { authenticateActiveApiRequest } from "@/lib/api-auth";
 import { blockUserService, unblockUserService } from "@/services/friends.service";
 
 export async function POST(
   req: Request,
   { params }: { params: Promise<{ id: string }> }
 ) {
-  const auth = authenticateApiRequest(req);
+  const auth = await authenticateActiveApiRequest(req);
   if (auth.errorResponse) return auth.errorResponse;
   const userId = auth.userId;
 
@@ -64,7 +64,7 @@ export async function DELETE(
   req: Request,
   { params }: { params: Promise<{ id: string }> }
 ) {
-  const auth = authenticateApiRequest(req);
+  const auth = await authenticateActiveApiRequest(req);
   if (auth.errorResponse) return auth.errorResponse;
   const userId = auth.userId;
 

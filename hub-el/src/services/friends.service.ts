@@ -1,4 +1,6 @@
 import { prisma } from "@/lib/prisma";
+import { createNotificationSafely, NOTIFICATION_CATEGORY } from "@/services/notification.service";
+import { resolveDisplayAvatar } from "@/lib/avatar";
 import { sendEmail } from "@/lib/mail/mail";
 
 // ==========================================
@@ -23,6 +25,10 @@ export interface UserSearchResultDTO {
   friendshipStatus: "NONE" | "PENDING" | "ACCEPTED" | "BLOCKED";
   isSender: boolean;
   friendshipId?: number;
+  level?: number;
+  streak?: number;
+  experience?: number;
+  friendsCount?: number;
 }
 
 export interface FriendDTO {
@@ -71,6 +77,10 @@ export interface OtherUserProfileDTO {
   friendshipStatus: "NONE" | "PENDING" | "ACCEPTED" | "BLOCKED";
   isSender: boolean;
   friendshipId?: number;
+  level?: number;
+  streak?: number;
+  experience?: number;
+  friendsCount?: number;
 }
 
 // ==========================================
@@ -136,7 +146,7 @@ export async function searchUsersService(
           username: u.username,
           image: u.image,
           avatar: u.avatar,
-          displayAvatar: u.avatar || u.image,
+          displayAvatar: resolveDisplayAvatar(u),
           friendshipStatus: status,
           isSender,
           friendshipId: friendship?.id,
@@ -287,7 +297,7 @@ export async function getPendingRequestsService(
       id: r.id,
       senderId: r.user1.id,
       name: r.user1.name,
-      avatar: r.user1.avatar || r.user1.image,
+      avatar: resolveDisplayAvatar(r.user1),
       createdAt: r.createdAt,
     }));
 
@@ -320,7 +330,7 @@ export async function getSentRequestsService(
       id: r.id,
       receiverId: r.user2.id,
       name: r.user2.name,
-      avatar: r.user2.avatar || r.user2.image,
+      avatar: resolveDisplayAvatar(r.user2),
       createdAt: r.createdAt,
     }));
 
@@ -371,6 +381,20 @@ export async function respondFriendRequestService(
       await prisma.friendship.update({
         where: { id: friendshipId },
         data: { status: "ACCEPTED" },
+      });
+
+      const accepter = await prisma.user.findUnique({
+        where: { id: friendship.userId2 },
+        select: { name: true, fullName: true, username: true },
+      });
+      const accepterName = accepter?.fullName || accepter?.name || accepter?.username || "Một người bạn";
+      await createNotificationSafely({
+        userId: friendship.userId1,
+        category: NOTIFICATION_CATEGORY.SOCIAL,
+        type: "FRIEND_ACCEPTED",
+        title: "Lời mời kết bạn được chấp nhận",
+        message: `${accepterName} đã chấp nhận lời mời kết bạn của bạn. Hãy bắt đầu trò chuyện ngay!`,
+        actionUrl: "/social",
       });
 
       return {
@@ -511,7 +535,7 @@ export async function getFriendsListService(
         id: targetUser.id,
         name: targetUser.name,
         username: targetUser.username,
-        avatar: targetUser.avatar || targetUser.image,
+        avatar: resolveDisplayAvatar(targetUser),
         isOnline: targetUser.isActive,
         friendshipStatus: f.status,
         isBlockedByMe,
@@ -672,7 +696,7 @@ export async function getBlockedUsersService(
     const data = blocked.map((b: any) => ({
       id: b.user2.id,
       name: b.user2.name,
-      avatar: b.user2.avatar || b.user2.image,
+      avatar: resolveDisplayAvatar(b.user2),
     }));
 
     return { success: true, data };
@@ -706,6 +730,9 @@ export async function getOtherUserProfileService(
         socialLinks: true,
         email: true,
         isActive: true,
+        level: true,
+        currentStreak: true,
+        xp: true,
         achievements: {
           include: { achievement: true },
         },
@@ -732,7 +759,7 @@ export async function getOtherUserProfileService(
       return {
         id: target.id,
         name: target.name,
-        avatar: target.avatar || target.image,
+        avatar: resolveDisplayAvatar(target),
         isOnline: target.isActive,
       };
     });
@@ -787,7 +814,7 @@ export async function getOtherUserProfileService(
       username: user.username,
       image: user.image,
       avatar: user.avatar,
-      displayAvatar: user.avatar || user.image,
+      displayAvatar: resolveDisplayAvatar(user),
       email: isMe || canSeeProfile ? user.email : null,
       isActive: canSeeOnline ? user.isActive : false,
       isProfileHidden: !canSeeProfile,
@@ -799,6 +826,10 @@ export async function getOtherUserProfileService(
       friendshipStatus: connection ? (connection.status as any) : "NONE",
       isSender: connection?.userId1 === currentUserId,
       friendshipId: connection?.id,
+      level: canSeeProfile ? user.level : 1,
+      streak: canSeeProfile ? user.currentStreak : 0,
+      experience: canSeeProfile ? user.xp : 0,
+      friendsCount: canSeeProfile ? friendsList.length : 0,
     };
 
     return {

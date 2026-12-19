@@ -1,5 +1,7 @@
 import 'dart:convert';
+import '../../domain/entities/quiz_question_entity.dart';
 import '../../domain/entities/quiz_result_entity.dart';
+import 'quiz_question_model.dart';
 
 class QuizResultModel extends QuizResultEntity {
   const QuizResultModel({
@@ -8,15 +10,30 @@ class QuizResultModel extends QuizResultEntity {
     required super.totalQuizzes,
     required super.earnedXP,
     required super.earnedCoins,
+    super.verifiedAnswers = const [],
   });
 
   factory QuizResultModel.fromJson(Map<String, dynamic> json) {
-    // Xử lý cả trường hợp response lồng data hoặc json trực tiếp
     final Map<String, dynamic> map = json['data'] is Map<String, dynamic>
         ? json['data'] as Map<String, dynamic>
         : (json['data'] is String
             ? (tryDecodeJson(json['data'] as String) ?? json)
             : json);
+
+    final List<QuizAnswerFeedbackEntity> parsedVerified = [];
+    final rawVerified = map['verifiedAnswers'];
+    if (rawVerified is List) {
+      for (final item in rawVerified) {
+        if (item is Map<String, dynamic>) {
+          parsedVerified.add(
+            QuizAnswerFeedbackModel.fromJson({
+              'sessionId': map['sessionId'] ?? '',
+              ...item,
+            }),
+          );
+        }
+      }
+    }
 
     return QuizResultModel(
       score: _parseInt(map['score']),
@@ -24,6 +41,7 @@ class QuizResultModel extends QuizResultEntity {
       totalQuizzes: _parseInt(map['totalQuizzes'] ?? map['total']),
       earnedXP: _parseInt(map['earnedXP'] ?? map['xp']),
       earnedCoins: _parseInt(map['earnedCoins'] ?? map['coins']),
+      verifiedAnswers: parsedVerified,
     );
   }
 
@@ -52,4 +70,3 @@ class QuizResultModel extends QuizResultEntity {
     };
   }
 }
-

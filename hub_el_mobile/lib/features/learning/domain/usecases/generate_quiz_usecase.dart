@@ -16,21 +16,34 @@ class GenerateQuizUseCase {
   }
 }
 
+class AnswerQuizQuestionUseCase {
+  final ILearningRepository repository;
+
+  AnswerQuizQuestionUseCase(this.repository);
+
+  Future<ApiResult<QuizAnswerFeedbackEntity>> call({
+    required String sessionId,
+    required String questionId,
+    required String selectedOption,
+  }) {
+    return repository.answerQuizQuestion(
+      sessionId: sessionId,
+      questionId: questionId,
+      selectedOption: selectedOption,
+    );
+  }
+}
+
 class GenerateNextQuestionUseCase {
   final ILearningRepository repository;
 
   GenerateNextQuestionUseCase(this.repository);
 
   Future<ApiResult<QuizQuestionEntity>> call({
-    required String videoId,
-    required int difficultyLevel,
-    List<String> previousQuestions = const [],
+    required String sessionId,
   }) {
     return repository.generateNextQuestion(
-      videoId: videoId,
-      difficultyLevel: difficultyLevel,
-      previousQuestions: previousQuestions,
+      sessionId: sessionId,
     );
   }
 }
-

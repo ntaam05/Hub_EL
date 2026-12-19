@@ -57,12 +57,28 @@ class _RegisterScreenState extends State<RegisterScreen> {
       return;
     }
 
+    final otpCode = _otpController.text.trim();
+    if (!_showOtpField || otpCode.isEmpty) {
+      setState(() {
+        _showOtpField = true;
+        _shakeTrigger++;
+      });
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text('Vui lòng gửi và nhập mã xác thực OTP qua Email!'),
+          backgroundColor: AppColors.warning,
+          behavior: SnackBarBehavior.floating,
+        ),
+      );
+      return;
+    }
+
     context.read<AuthBloc>().add(
           AuthRegisterSubmitted(
             name: _nameController.text.trim(),
             email: _emailController.text.trim(),
             password: _passwordController.text,
-            code: _showOtpField ? _otpController.text.trim() : null,
+            code: otpCode,
           ),
         );
   }
@@ -217,7 +233,7 @@ class _RegisterScreenState extends State<RegisterScreen> {
                     ),
                     AppSpacing.gapV16,
 
-                    // OTP FIELD (TÙY CHỌN HOẶC KHI GỬI OTP)
+                    // OTP FIELD (BẮT BUỘC KHI ĐĂNG KÝ TÀI KHOẢN)
                     if (_showOtpField) ...[
                       CustomTextField(
                         controller: _otpController,
@@ -225,6 +241,12 @@ class _RegisterScreenState extends State<RegisterScreen> {
                         hintText: '123456',
                         prefixIcon: const Icon(LucideIcons.keyRound, size: 18),
                         keyboardType: TextInputType.number,
+                        validator: (value) {
+                          if (_showOtpField && (value == null || value.trim().length < 6)) {
+                            return 'Vui lòng nhập đủ mã OTP 6 số';
+                          }
+                          return null;
+                        },
                       ),
                       AppSpacing.gapV8,
                     ],
@@ -235,7 +257,7 @@ class _RegisterScreenState extends State<RegisterScreen> {
                         onPressed: isLoading ? null : _handleRequestOtp,
                         icon: const Icon(LucideIcons.mailCheck, size: 16),
                         label: Text(
-                          _showOtpField ? 'Gửi lại mã OTP qua Email' : 'Xác thực OTP qua Email (Tùy chọn)',
+                          _showOtpField ? 'Gửi lại mã OTP qua Email' : 'Gửi mã OTP qua Email',
                           style: AppTextStyles.caption.copyWith(color: AppColors.primary, fontWeight: FontWeight.bold),
                         ),
                       ),

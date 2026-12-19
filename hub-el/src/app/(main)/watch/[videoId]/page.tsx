@@ -23,9 +23,8 @@ import ShareVideoModal from "@/components/modals/ShareVideoModal";
 import { AdaptiveVideoQuiz } from "@/components/quiz/AdaptiveVideoQuiz";
 import BookmarkRibbonButton from "./BookmarkRibbonButton";
 
-import { generateQuizFromVideoAction } from "@/actions/quiz/ai";
-import { saveQuizAttemptAction } from "@/actions/quiz/attempt";
-import { buildQuizAnswers } from "@/lib/adaptive/quiz-answers";
+import { startQuizSessionAction } from "@/actions/quiz/ai";
+import { submitQuizSessionAction } from "@/actions/quiz/attempt";
 import {
   getRelatedVideosAction,
   checkEducationalVideoAction,
@@ -35,8 +34,8 @@ import {
   getVideoProgressAction,
   markVideoCompletedAction,
 } from "@/actions/user/learning";
-import { updateTaskProgressAction } from "@/actions/quests/progress";
 import { reportVideoAction } from "@/actions/video/report";
+import { dispatchAuthoritativeUserSync } from "@/lib/user-sync-events";
 import "../../dashboard/lucian-dashboard.css";
 
 const METEORS = [
@@ -59,35 +58,48 @@ const ReportButton = ({
   showNotification: Function;
 }) => {
   const [showModal, setShowModal] = useState(false);
-  const [reason, setReason] = useState("");
+  const [selectedReason, setSelectedReason] = useState("");
+  const [customDetail, setCustomDetail] = useState("");
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [isReported, setIsReported] = useState(false);
+
+  const buildFinalReason = () => {
+    const trimmedDetail = customDetail.trim();
+    if (selectedReason && trimmedDetail) {
+      return `${selectedReason} — ${trimmedDetail}`;
+    }
+    return selectedReason || trimmedDetail;
+  };
+
+  const finalReason = buildFinalReason();
 
   const handleSubmit = async () => {
     if (!userId)
       return showNotification("Vui lòng đăng nhập để báo cáo video", "error");
-    if (!reason.trim())
-      return showNotification("Vui lòng chọn hoặc nhập lý do", "error");
+    if (!finalReason)
+      return showNotification("Vui lòng chọn lý do hoặc nhập mô tả lỗi", "error");
 
     setIsSubmitting(true);
     const res = await reportVideoAction({
       videoId: video.videoId,
       title: video.title,
       channelName: video.channelTitle || "Kênh ẩn danh",
-      reason: reason,
+      reason: finalReason,
       userId: userId,
     });
 
     if (res.success) {
       setIsReported(true);
       setShowModal(false);
+      setSelectedReason("");
+      setCustomDetail("");
       showNotification(
-        "Báo cáo đã được gửi đến Ban quản trị xem xét",
+        "Báo cáo đã được gửi đến Ban quản trị xem xét. Nếu video bị xác nhận lỗi và cấm, bạn sẽ nhận được +5 xu!",
         "success",
         "Đã gửi báo cáo"
       );
     } else {
-      showNotification("Có lỗi xảy ra khi gửi báo cáo: " + res.error, "error");
+      showNotification(res.error || "Có lỗi xảy ra khi gửi báo cáo", "error");
     }
     setIsSubmitting(false);
   };
@@ -132,18 +144,22 @@ const ReportButton = ({
               />
               Báo cáo video này
             </h3>
-            <p className="text-xs text-[var(--ux-ink-2)] mb-4">
-              Giúp cộng đồng loại bỏ nội dung giải trí hoặc sai lệch kiến thức
+            <p className="text-xs text-[var(--ux-ink-2)] mb-3">
+              Giúp cộng đồng loại bỏ nội dung giải trí hoặc sai lệch kiến thức.
             </p>
+            <div className="mb-4 px-3 py-2 rounded-xl bg-amber-500/10 border border-amber-500/25 text-xs text-amber-600 dark:text-amber-400 flex items-center gap-2 font-medium">
+              <Coins className="w-4 h-4 shrink-0" />
+              <span>Nếu Admin xác nhận video lỗi và cấm, bạn sẽ nhận được +5 xu!</span>
+            </div>
 
             <div className="flex flex-col gap-2 mb-4">
               {predefinedReasons.map((r) => (
                 <button
                   key={r}
                   type="button"
-                  onClick={() => setReason(r)}
+                  onClick={() => setSelectedReason(selectedReason === r ? "" : r)}
                   className={`text-left px-3.5 py-2.5 rounded-xl border text-xs sm:text-sm font-medium transition-colors ${
-                    reason === r
+                    selectedReason === r
                       ? "bg-[var(--ux-warn)]/12 border-[var(--ux-warn)]/40 text-[var(--ux-warn)]"
                       : "bg-[var(--ux-surface-2)] border-[var(--ux-line)] text-[var(--ux-ink)] hover:border-[var(--ux-line-2)]"
                   }`}
@@ -152,9 +168,10 @@ const ReportButton = ({
                 </button>
               ))}
               <textarea
-                placeholder="Hoặc nhập chi tiết lý do khác"
-                value={!predefinedReasons.includes(reason) ? reason : ""}
-                onChange={(e) => setReason(e.target.value)}
+                placeholder="Mô tả chi tiết lỗi (VD: phút 3:20 giải sai, video không liên quan bài học...)"
+                value={customDetail}
+                onChange={(e) => setCustomDetail(e.target.value)}
+                maxLength={400}
                 className="w-full p-3 rounded-xl border border-[var(--ux-line)] bg-[var(--ux-surface-2)] text-[var(--ux-ink)] placeholder:text-[var(--ux-ink-3)] text-xs sm:text-sm outline-none focus:border-[var(--ux-accent)] mt-1"
                 rows={3}
               />
@@ -171,7 +188,7 @@ const ReportButton = ({
               <button
                 type="button"
                 onClick={handleSubmit}
-                disabled={isSubmitting || !reason}
+                disabled={isSubmitting || !finalReason}
                 className="flex-1 py-2.5 rounded-xl text-xs sm:text-sm font-medium text-white bg-[var(--ux-warn)] hover:opacity-90 disabled:opacity-45 flex items-center justify-center gap-2 transition-opacity"
               >
                 {isSubmitting ? (
@@ -209,6 +226,9 @@ export default function StudyRoomPage() {
   const [isShareModalOpen, setIsShareModalOpen] = useState(false);
 
   const [quizzes, setQuizzes] = useState<any>(null);
+  const [quizSessionId, setQuizSessionId] = useState<string | null>(null);
+  const [quizInitialDifficulty, setQuizInitialDifficulty] = useState<number>(2);
+  const [quizTotalCount, setQuizTotalCount] = useState<number>(5);
   const [isGenerating, setIsGenerating] = useState(false);
   const [questionCount, setQuestionCount] = useState(5);
   const [userAnswers, setUserAnswers] = useState<any>({});
@@ -266,7 +286,7 @@ export default function StudyRoomPage() {
 
     if (!video?.videoId || !userId) return;
     let active = true;
-    getVideoProgressAction(userId, video.videoId)
+    getVideoProgressAction(video.videoId)
       .then((res) => {
         if (!active || !res?.success) return;
         const restoredWatched = Math.max(res.lastWatched || 0, initialStart);
@@ -378,7 +398,6 @@ export default function StudyRoomPage() {
 
         if (accumulatedSeconds.current >= syncInterval) {
           syncStudyTimeAction(
-            userId,
             accumulatedSeconds.current,
             video.videoId,
             currentTime,
@@ -390,7 +409,6 @@ export default function StudyRoomPage() {
             }
           );
           accumulatedSeconds.current = 0;
-          updateTaskProgressAction(userId, "WATCH_MINUTE", 1);
         }
 
         const requiredSeconds = duration > 0 ? Math.ceil(duration * 0.5) : 0;
@@ -410,7 +428,6 @@ export default function StudyRoomPage() {
           const syncBeforeComplete =
             accumulatedSeconds.current > 0
               ? syncStudyTimeAction(
-                  userId,
                   accumulatedSeconds.current,
                   video.videoId,
                   currentTime,
@@ -426,23 +443,25 @@ export default function StudyRoomPage() {
               : Promise.resolve();
 
           syncBeforeComplete
-            .then(() => markVideoCompletedAction(userId, video.videoId))
+            .then(() => markVideoCompletedAction(video.videoId))
             .then((res: any) => {
               if (res?.success && (res.xpDelta || res.coinsDelta)) {
-                window.dispatchEvent(
-                  new CustomEvent("updateUserStats", {
-                    detail: {
-                      xpDelta: res.xpDelta || 0,
-                      coinsDelta: res.coinsDelta || 0,
-                    },
-                  })
-                );
+                dispatchAuthoritativeUserSync({
+                  profile: res.userStats ?? null,
+                  statsDelta:
+                    !res.userStats && (res.xpDelta || res.coinsDelta)
+                      ? {
+                          xpDelta: res.xpDelta || 0,
+                          coinsDelta: res.coinsDelta || 0,
+                        }
+                      : null,
+                  triggerAchievementsCheck: true,
+                });
                 showNotification(
                   `🎉 Hoàn thành 50% video! Nhận +${res.coinsDelta || 50} Xu và +${res.xpDelta || 50} EXP!`,
                   "success"
                 );
               }
-              updateTaskProgressAction(userId, "WATCH_COUNT", 1);
             })
             .catch((e: any) => console.log("Lưu tiến độ video:", e));
         }
@@ -468,7 +487,6 @@ export default function StudyRoomPage() {
             : 0;
 
         syncStudyTimeAction(
-          userId,
           accumulatedSeconds.current,
           video.videoId,
           currentTime,
@@ -484,12 +502,22 @@ export default function StudyRoomPage() {
   }, [userId, video, isBanned]);
 
   useEffect(() => {
+    setQuizSessionId(null);
+    setQuizzes(null);
+    setUserAnswers({});
+    setHasSubmitted(false);
+    setShowAiError(false);
+    setRewardData(null);
     const savedState = sessionStorage.getItem("routeState");
     if (savedState) {
-      const parsed = JSON.parse(savedState);
-      if (parsed.video?.videoId === params.videoId) {
-        setVideo(parsed.video);
-        return;
+      try {
+        const parsed = JSON.parse(savedState);
+        if (parsed?.video?.videoId === params.videoId) {
+          setVideo(parsed.video);
+          return;
+        }
+      } catch {
+        sessionStorage.removeItem("routeState");
       }
     }
     if (params.videoId)
@@ -518,32 +546,38 @@ export default function StudyRoomPage() {
       return showNotification("Vui lòng đăng nhập để sử dụng AI", "error");
 
     setIsGenerating(true);
+    setQuizSessionId(null);
+    setQuizzes(null);
     setUserAnswers({});
     setHasSubmitted(false);
     setShowAiError(false);
     try {
-      const res = await generateQuizFromVideoAction(
-        userId,
-        video.videoId,
-        questionCount,
-        true
-      );
-      if (res.success && res.data) {
-        const initialList = Array.isArray(res.data)
-          ? res.data
-          : res.data.questions;
-        setQuizzes(initialList);
-        window.dispatchEvent(
-          new CustomEvent("updateUserStats", {
-            detail: { energyCost: currentEnergyCost },
-          })
-        );
-        updateTaskProgressAction(userId, "SPEND_ENERGY", currentEnergyCost);
+      const res = await startQuizSessionAction({
+        videoId: video.videoId,
+        count: questionCount,
+        adaptive: true,
+      });
+      if (res.success) {
+        setQuizSessionId(res.data.sessionId);
+        setQuizInitialDifficulty(res.data.difficultyLevel ?? 2);
+        setQuizTotalCount(res.data.totalCount ?? questionCount);
+        setQuizzes(res.data.questions || []);
+        const remainingEnergy = (res.data as { remainingEnergy?: number }).remainingEnergy;
+        dispatchAuthoritativeUserSync({
+          profile:
+            typeof remainingEnergy === "number"
+              ? { aiTokens: remainingEnergy, lastDailyCoinGrant: new Date().toISOString() }
+              : null,
+          statsDelta:
+            typeof remainingEnergy !== "number"
+              ? { energyCost: res.data.energyCost ?? currentEnergyCost }
+              : null,
+        });
       } else {
         setShowAiError(true);
         if (res.error) showNotification(res.error, "error");
       }
-    } catch (err) {
+    } catch {
       setShowAiError(true);
     }
     setIsGenerating(false);
@@ -552,50 +586,58 @@ export default function StudyRoomPage() {
   const handleSubmitQuiz = async () => {
     if (!userId)
       return showNotification("Vui lòng đăng nhập để lưu bài", "error");
-    let score = 0;
-    quizzes.forEach((q: any, i: number) => {
-      if (userAnswers[i] === q.correctAnswer) score++;
-    });
-    setHasSubmitted(true);
-    setIsSubmitting(true);
+    if (!quizSessionId)
+      return showNotification("Phiên làm bài không hợp lệ!", "error");
 
+    setIsSubmitting(true);
     try {
-      const res = await saveQuizAttemptAction({
-        userId: userId,
-        videoId: video.videoId,
+      const res = await submitQuizSessionAction({
+        sessionId: quizSessionId,
         videoTitle: video.title,
         channelName: video.channelTitle,
-        score,
-        correctCount: score,
-        totalQuizzes: quizzes.length,
-        questionsData: quizzes,
-        answers: buildQuizAnswers(quizzes, userAnswers),
       });
 
       if (res.success) {
-        const earnedXP = res.earnedXP || 0;
-        const earnedCoins = res.earnedCoins || 0;
-
-        if (earnedXP > 0 || earnedCoins > 0) {
-          setRewardData({ xp: earnedXP, coins: earnedCoins });
-          window.dispatchEvent(
-            new CustomEvent("updateUserStats", {
-              detail: { xpDelta: earnedXP, coinsDelta: earnedCoins },
+        const verifiedMap = new Map(
+          (res.data.verifiedAnswers || []).map((v) => [v.questionId, v])
+        );
+        if (Array.isArray(quizzes)) {
+          setQuizzes(
+            quizzes.map((q: Record<string, unknown> & { id: string }) => {
+              const v = verifiedMap.get(q.id);
+              return v
+                ? {
+                    ...q,
+                    correctAnswer: v.correctAnswer,
+                    explanation: v.explanation,
+                  }
+                : q;
             })
           );
         }
+        setHasSubmitted(true);
 
-        updateTaskProgressAction(userId, "QUIZ_ATTEMPT", quizzes.length);
-        if (score > 0) {
-          updateTaskProgressAction(userId, "QUIZ_CORRECT", score);
+        const earnedXP = res.data.earnedXP || 0;
+        const earnedCoins = res.data.earnedCoins || 0;
+
+        if (earnedXP > 0 || earnedCoins > 0) {
+          setRewardData({ xp: earnedXP, coins: earnedCoins });
         }
-
-        window.dispatchEvent(new Event("quizCompleted"));
+        const serverUserStats = (res.data as { userStats?: Record<string, unknown> }).userStats;
+        dispatchAuthoritativeUserSync({
+          profile: serverUserStats ?? null,
+          statsDelta: !serverUserStats
+            ? { xpDelta: earnedXP, coinsDelta: earnedCoins }
+            : null,
+          quizCompleted: true,
+          triggerAchievementsCheck: true,
+        });
       } else {
-        showNotification("Lỗi Database khi lưu bài", "error");
+        showNotification(res.error || "Lỗi Database khi lưu bài", "error");
       }
     } catch (err) {
       console.error(err);
+      showNotification("Lỗi kết nối khi nộp bài", "error");
     }
     setIsSubmitting(false);
   };
@@ -708,7 +750,6 @@ export default function StudyRoomPage() {
                   : 1;
 
               await syncStudyTimeAction(
-                userId,
                 secsToSend,
                 video.videoId,
                 currentTime,
@@ -872,11 +913,11 @@ export default function StudyRoomPage() {
               )}
             </div>
 
-            {quizzes && userId && (
+            {quizzes && quizSessionId && userId && (
               <AdaptiveVideoQuiz
-                videoId={video.videoId}
-                userId={userId}
-                totalCount={questionCount}
+                sessionId={quizSessionId}
+                initialDifficulty={quizInitialDifficulty}
+                totalCount={quizTotalCount}
                 questions={quizzes}
                 onQuestionsChange={setQuizzes}
                 userAnswers={userAnswers}

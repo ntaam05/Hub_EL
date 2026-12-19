@@ -1,6 +1,6 @@
 // src/app/api/v1/vocabulary/[id]/route.ts
 import { NextResponse } from "next/server";
-import { authenticateApiRequest } from "@/lib/api-auth";
+import { authenticateActiveApiRequest } from "@/lib/api-auth";
 import { getVocabularyDetailService } from "@/services/vocabulary.service";
 
 export async function GET(
@@ -8,7 +8,7 @@ export async function GET(
   { params }: { params: Promise<{ id: string }> }
 ) {
   try {
-    const auth = authenticateApiRequest(req);
+    const auth = await authenticateActiveApiRequest(req);
     if (auth.errorResponse) return auth.errorResponse;
 
     const { id } = await params;

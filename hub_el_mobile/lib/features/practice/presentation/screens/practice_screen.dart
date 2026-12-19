@@ -1,24 +1,27 @@
 import 'package:flutter/material.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
 import '../../../../core/constants/api_endpoints.dart';
-import '../../../../core/network/connectivity_service.dart';
-import '../../../../core/network/dio_client.dart';
-import '../../../../core/storage/offline_cache_service.dart';
+import '../../../../core/network/dio_client_provider.dart';
 import '../../../../core/theme/app_colors.dart';
 import '../../data/models/quiz_history_model.dart';
 import 'quiz_review_screen.dart';
 
 class PracticeScreen extends StatefulWidget {
-  const PracticeScreen({super.key});
+  final String? highlightTitle;
+  final bool showAppBar;
+
+  const PracticeScreen({
+    super.key,
+    this.highlightTitle,
+    this.showAppBar = false,
+  });
 
   @override
   State<PracticeScreen> createState() => _PracticeScreenState();
 }
 
 class _PracticeScreenState extends State<PracticeScreen> {
-  final OfflineCacheService _offlineCache = OfflineCacheService();
   bool _isLoading = true;
-  bool _isFromCache = false;
   String? _error;
   List<QuizHistoryModel> _history = [];
 
@@ -28,60 +31,36 @@ class _PracticeScreenState extends State<PracticeScreen> {
     _loadHistory();
   }
 
-  Future<void> _loadFromOfflineCache({String? fallbackError}) async {
-    final cached = await _offlineCache.getCachedQuizHistory();
-    if (!mounted) return;
-    if (cached.isNotEmpty) {
-      setState(() {
-        _history = cached;
-        _isFromCache = true;
-        _error = null;
-        _isLoading = false;
-      });
-    } else {
-      setState(() {
-        _isFromCache = false;
-        _error = fallbackError ??
-            'Bạn đang ngoại tuyến và chưa có bài tập nào được lưu trên máy. Hãy kết nối mạng và mở Góc Luyện Tập 1 lần để đồng bộ.';
-        _isLoading = false;
-      });
-    }
-  }
-
   Future<void> _loadHistory() async {
     setState(() {
       _isLoading = true;
       _error = null;
     });
 
-    if (ConnectivityService.instance.isOffline.value) {
-      await _loadFromOfflineCache();
-      return;
-    }
-
     try {
-      final dioClient = DioClient();
+      final dioClient = resolveDioClient(context);
       final res = await dioClient.dio.get(ApiEndpoints.quizHistory);
+      if (!mounted) return;
       if (res.data != null && res.data['success'] == true) {
-        final rawList = (res.data['data'] as List<dynamic>? ?? []);
-        final list = rawList
+        final list = (res.data['data'] as List<dynamic>? ?? [])
             .map((item) => QuizHistoryModel.fromJson(item as Map<String, dynamic>))
             .toList();
-        ConnectivityService.instance.setOffline(false);
-        await _offlineCache.saveCachedQuizHistory(rawList);
-        if (!mounted) return;
         setState(() {
           _history = list;
-          _isFromCache = false;
           _isLoading = false;
         });
       } else {
-        await _loadFromOfflineCache(
-          fallbackError: res.data?['error']?.toString() ?? 'Không thể tải lịch sử làm bài.',
-        );
+        setState(() {
+          _error = res.data?['error']?.toString() ?? 'Không thể tải lịch sử làm bài.';
+          _isLoading = false;
+        });
       }
     } catch (e) {
-      await _loadFromOfflineCache(fallbackError: 'Không thể kết nối máy chủ: $e');
+      if (!mounted) return;
+      setState(() {
+        _error = 'Lỗi kết nối máy chủ: $e';
+        _isLoading = false;
+      });
     }
   }
 
@@ -110,12 +89,37 @@ class _PracticeScreenState extends State<PracticeScreen> {
     return grouped;
   }
 
+  bool _isHighlightMatch(QuizHistoryModel item) {
+    final target = widget.highlightTitle?.trim().toLowerCase();
+    if (target == null || target.isEmpty) return false;
+    final title = (item.videoTitle ?? '').trim().toLowerCase();
+    if (title.isEmpty) return false;
+    return title == target || title.contains(target) || target.contains(title);
+  }
+
   @override
   Widget build(BuildContext context) {
     final isDark = Theme.of(context).brightness == Brightness.dark;
+    final highlighted = widget.highlightTitle != null
+        ? _history.where(_isHighlightMatch).toList()
+        : const <QuizHistoryModel>[];
 
     return Scaffold(
       backgroundColor: isDark ? AppColors.darkBackground : const Color(0xFFF8FAFC),
+      appBar: widget.showAppBar
+          ? AppBar(
+              title: const Text(
+                'Góc Luyện Tập',
+                style: TextStyle(fontSize: 17, fontWeight: FontWeight.w800),
+              ),
+              backgroundColor: isDark ? AppColors.darkSurface : Colors.white,
+              elevation: 0,
+              leading: IconButton(
+                icon: const Icon(LucideIcons.arrowLeft, size: 20),
+                onPressed: () => Navigator.of(context).pop(),
+              ),
+            )
+          : null,
       body: RefreshIndicator(
         onRefresh: _loadHistory,
         child: CustomScrollView(
@@ -162,37 +166,6 @@ class _PracticeScreenState extends State<PracticeScreen> {
                 ),
               ),
             ),
-
-            if (_isFromCache)
-              SliverToBoxAdapter(
-                child: Padding(
-                  padding: const EdgeInsets.fromLTRB(16, 4, 16, 8),
-                  child: Container(
-                    padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
-                    decoration: BoxDecoration(
-                      color: AppColors.info.withValues(alpha: 0.12),
-                      borderRadius: BorderRadius.circular(12),
-                      border: Border.all(color: AppColors.info.withValues(alpha: 0.3)),
-                    ),
-                    child: Row(
-                      children: [
-                        const Icon(LucideIcons.wifiOff, size: 16, color: AppColors.info),
-                        const SizedBox(width: 8),
-                        Expanded(
-                          child: Text(
-                            'Chế độ Ngoại tuyến • ${_history.length} bài tập đã lưu sẵn sàng ôn tập',
-                            style: const TextStyle(
-                              fontSize: 12,
-                              fontWeight: FontWeight.w600,
-                              color: AppColors.info,
-                            ),
-                          ),
-                        ),
-                      ],
-                    ),
-                  ),
-                ),
-              ),
 
             if (_isLoading)
               const SliverFillRemaining(
@@ -265,8 +238,66 @@ class _PracticeScreenState extends State<PracticeScreen> {
                   ),
                 ),
               )
-            else
+            else ...[
+              if (highlighted.isNotEmpty)
+                SliverToBoxAdapter(
+                  child: Container(
+                    margin: const EdgeInsets.fromLTRB(16, 8, 16, 4),
+                    padding: const EdgeInsets.all(14),
+                    decoration: BoxDecoration(
+                      color: AppColors.error.withValues(alpha: isDark ? 0.12 : 0.06),
+                      borderRadius: BorderRadius.circular(20),
+                      border: Border.all(
+                        color: AppColors.error.withValues(alpha: 0.5),
+                        width: 1.5,
+                      ),
+                    ),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Row(
+                          children: [
+                            Container(
+                              padding: const EdgeInsets.all(6),
+                              decoration: BoxDecoration(
+                                color: AppColors.error.withValues(alpha: 0.16),
+                                borderRadius: BorderRadius.circular(8),
+                              ),
+                              child: const Icon(LucideIcons.target, color: AppColors.error, size: 16),
+                            ),
+                            const SizedBox(width: 8),
+                            Expanded(
+                              child: Column(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: [
+                                  Text(
+                                    'Bài tập cần cải thiện',
+                                    style: TextStyle(
+                                      fontSize: 14,
+                                      fontWeight: FontWeight.w900,
+                                      color: isDark ? Colors.white : const Color(0xFF0F172A),
+                                    ),
+                                  ),
+                                  Text(
+                                    'Nhấn vào bài bên dưới để làm lại ngay',
+                                    style: TextStyle(
+                                      fontSize: 11.5,
+                                      color: isDark ? AppColors.darkTextSecondary : AppColors.lightTextSecondary,
+                                    ),
+                                  ),
+                                ],
+                              ),
+                            ),
+                          ],
+                        ),
+                        const SizedBox(height: 10),
+                        ...highlighted.map((a) => _buildAttemptCard(a, isDark)),
+                      ],
+                    ),
+                  ),
+                ),
               _buildGroupedList(isDark),
+            ],
 
             const SliverToBoxAdapter(child: SizedBox(height: 96)),
           ],

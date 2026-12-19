@@ -131,8 +131,26 @@ export function composePractice<T extends { id: number }>(
   fresh: T[],
   wrong: T[],
   review: T[],
-  size: number
+  size: number,
+  prioritizeWrong = false
 ): { picked: T[]; composition: PracticeSet["composition"] } {
+  if (prioritizeWrong) {
+    // Khi người dùng bấm "Cải thiện" một chủ đề/video cụ thể: ưu tiên làm lại toàn bộ câu sai trước, rồi mới tới câu mới và câu ôn lại
+    const picked: T[] = [];
+    const composition = { fresh: 0, previouslyWrong: 0, review: 0 };
+    for (const [pool, key] of [
+      [wrong, "previouslyWrong"],
+      [fresh, "fresh"],
+      [review, "review"],
+    ] as const) {
+      for (const item of pool) {
+        if (picked.length >= size) break;
+        picked.push(item);
+        composition[key]++;
+      }
+    }
+    return { picked, composition };
+  }
   const wantWrong = Math.min(wrong.length, Math.round(size * (1 - NEW_RATIO)));
   const wantFresh = Math.min(fresh.length, size - wantWrong);
   const picked: T[] = [...fresh.slice(0, wantFresh), ...wrong.slice(0, wantWrong)];
@@ -188,7 +206,7 @@ export async function createPractice(userId: string, input: { topicIds?: unknown
   const review = usable
     .filter((q) => latest.get(q.id)?.isCorrect === true)
     .sort((a, b) => (latest.get(a.id)!.at.getTime() - latest.get(b.id)!.at.getTime()));
-  const { picked, composition } = composePractice(fresh, wrong, review, size);
+  const { picked, composition } = composePractice(fresh, wrong, review, size, requested.length > 0);
   const ordered = shuffle(picked);
 
   const topicName = new Map(topics.map((t) => [t.id, t.name]));

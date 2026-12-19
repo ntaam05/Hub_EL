@@ -127,25 +127,17 @@ class AuthRepositoryImpl implements IAuthRepository {
         if (_isNetworkFailure(failure)) {
           ConnectivityService.instance.setOffline(true);
           final cachedUser = await offlineCache.getCachedUser();
-          final trimmedEmail = email.trim();
-          if (cachedUser != null &&
-              (trimmedEmail.isEmpty ||
-                  cachedUser.email.trim().toLowerCase() ==
-                      trimmedEmail.toLowerCase())) {
+          if (cachedUser != null) {
             return ApiSuccess<UserEntity>(
               cachedUser,
               message: 'Đăng nhập ngoại tuyến (Offline)',
             );
           }
-          // Nếu chưa có cache khớp email, vẫn cho vào trang chủ ở chế độ Offline
-          final offlineUser = cachedUser ??
-              UserModel(
-                id: 'offline_user',
-                email: trimmedEmail.isNotEmpty ? trimmedEmail : 'offline@hub-el.local',
-                name: trimmedEmail.isNotEmpty
-                    ? trimmedEmail.split('@').first
-                    : 'Học viên Offline',
-              );
+          final offlineUser = UserModel(
+            id: 'offline_user',
+            email: 'offline@hub-el.local',
+            name: 'Học viên Offline',
+          );
           return ApiSuccess<UserEntity>(
             offlineUser,
             message: 'Đăng nhập ngoại tuyến (Offline)',
@@ -198,17 +190,9 @@ class AuthRepositoryImpl implements IAuthRepository {
 
   @override
   Future<ApiResult<UserEntity>> googleSignIn({
-    required String email,
-    String? name,
-    String? image,
-    String? idToken,
+    required String idToken,
   }) async {
-    final result = await remoteDataSource.googleSignIn(
-      email: email,
-      name: name,
-      image: image,
-      idToken: idToken,
-    );
+    final result = await remoteDataSource.googleSignIn(idToken: idToken);
 
     return result.fold(
       onSuccess: (authModel, message) async {
@@ -225,25 +209,17 @@ class AuthRepositoryImpl implements IAuthRepository {
         if (_isNetworkFailure(failure)) {
           ConnectivityService.instance.setOffline(true);
           final cachedUser = await offlineCache.getCachedUser();
-          final trimmedEmail = email.trim();
-          if (cachedUser != null &&
-              (trimmedEmail.isEmpty ||
-                  cachedUser.email.trim().toLowerCase() ==
-                      trimmedEmail.toLowerCase())) {
+          if (cachedUser != null) {
             return ApiSuccess<UserEntity>(
               cachedUser,
               message: 'Đăng nhập ngoại tuyến (Offline)',
             );
           }
-          // Nếu chưa có cache khớp email, vẫn cho vào trang chủ ở chế độ Offline
-          final offlineUser = cachedUser ??
-              UserModel(
-                id: 'offline_user',
-                email: trimmedEmail.isNotEmpty ? trimmedEmail : 'offline@hub-el.local',
-                name: trimmedEmail.isNotEmpty
-                    ? trimmedEmail.split('@').first
-                    : 'Học viên Offline',
-              );
+          final offlineUser = UserModel(
+            id: 'offline_user',
+            email: 'offline@hub-el.local',
+            name: 'Học viên Offline',
+          );
           return ApiSuccess<UserEntity>(
             offlineUser,
             message: 'Đăng nhập ngoại tuyến (Offline)',
@@ -262,7 +238,8 @@ class AuthRepositoryImpl implements IAuthRepository {
   @override
   Future<ApiResult<void>> logout() async {
     try {
-      await remoteDataSource.logout();
+      final refreshToken = await tokenStorage.getRefreshToken();
+      await remoteDataSource.logout(refreshToken: refreshToken);
     } catch (_) {
       // Bỏ qua lỗi mạng khi logout để luôn xóa token cục bộ
     } finally {

@@ -1,15 +1,25 @@
 import 'package:flutter/material.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
 import '../../core/constants/api_endpoints.dart';
-import '../../core/network/dio_client.dart';
+import '../../core/network/dio_client_provider.dart';
+import '../../core/network/interceptors/error_interceptor.dart';
 import '../../core/theme/app_colors.dart';
 import '../../core/theme/app_spacing.dart';
 import '../../features/authentication/domain/entities/user_entity.dart';
 
 class StatsDialog extends StatefulWidget {
   final UserEntity user;
+  final Map<String, dynamic>? initialData;
 
-  const StatsDialog({super.key, required this.user});
+  const StatsDialog({super.key, required this.user, this.initialData});
+
+  static int calculateQuizAccuracy(Map<String, dynamic> stats) {
+    final correctAnswers = (stats['correctQuizAnswers'] as num?)?.toInt() ?? 0;
+    final attempts = (stats['totalQuizAttempts'] as num?)?.toInt() ?? 0;
+    final totalQuestions = attempts > 0 ? attempts : correctAnswers;
+    if (totalQuestions <= 0) return 0;
+    return ((correctAnswers / totalQuestions) * 100).round().clamp(0, 100);
+  }
 
   static Future<void> show(BuildContext context, {required UserEntity user}) {
     return showModalBottomSheet(
@@ -33,7 +43,12 @@ class _StatsDialogState extends State<StatsDialog> {
   @override
   void initState() {
     super.initState();
-    _fetchStats();
+    if (widget.initialData != null) {
+      _data = widget.initialData;
+      _isLoading = false;
+    } else {
+      _fetchStats();
+    }
   }
 
   Future<void> _fetchStats() async {
@@ -43,20 +58,23 @@ class _StatsDialogState extends State<StatsDialog> {
     });
 
     try {
-      final dioClient = DioClient();
+      final dioClient = resolveDioClient(context);
       final res = await dioClient.dio.get(ApiEndpoints.userFullStats);
+      if (!mounted) return;
       if (res.data != null && res.data['success'] == true) {
         setState(() {
           _data = res.data['data'] as Map<String, dynamic>?;
           _isLoading = false;
         });
       } else {
+        final extracted = ErrorInterceptor.extractApiError(res.data);
         setState(() {
-          _error = res.data?['error']?.toString() ?? 'Không thể tải dữ liệu thống kê.';
+          _error = extracted.message ?? 'Không thể tải dữ liệu thống kê.';
           _isLoading = false;
         });
       }
     } catch (e) {
+      if (!mounted) return;
       setState(() {
         _error = 'Lỗi kết nối máy chủ: $e';
         _isLoading = false;
@@ -278,10 +296,10 @@ class _StatsDialogState extends State<StatsDialog> {
     final timeStr = hours > 0 ? '$hours giờ $minutes phút' : '$minutes phút';
     final totalVideosWatched = stats['totalVideoWatched'] ?? 0;
 
-    final correctAnswers = stats['correctQuizAnswers'] ?? 0;
-    final attempts = stats['totalQuizAttempts'] ?? 0;
-    final totalQuestions = attempts > 0 ? attempts * 5 : correctAnswers;
-    final accuracy = totalQuestions > 0 ? ((correctAnswers / totalQuestions) * 100).round() : 0;
+    final correctAnswers = (stats['correctQuizAnswers'] as num?)?.toInt() ?? 0;
+    final attempts = (stats['totalQuizAttempts'] as num?)?.toInt() ?? 0;
+    final totalQuestions = attempts > 0 ? attempts : correctAnswers;
+    final accuracy = StatsDialog.calculateQuizAccuracy(stats);
 
     return ListView(
       padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),

@@ -1,3 +1,4 @@
+import 'dart:convert';
 import '../../domain/entities/user_profile_entity.dart';
 
 class UserProfileModel extends UserProfileEntity {
@@ -18,21 +19,33 @@ class UserProfileModel extends UserProfileEntity {
     super.createdAt,
   });
 
+  static List<dynamic>? _decodeListOrJsonString(dynamic raw) {
+    if (raw == null) return null;
+    if (raw is List) return raw;
+    if (raw is String && raw.trim().isNotEmpty) {
+      try {
+        final decoded = jsonDecode(raw);
+        if (decoded is List) return decoded;
+      } catch (_) {}
+    }
+    return null;
+  }
+
   factory UserProfileModel.fromJson(Map<String, dynamic> json) {
     List<String> parsedInterests = [];
-    if (json['interests'] != null) {
-      if (json['interests'] is List) {
-        parsedInterests = (json['interests'] as List)
-            .map((e) => e.toString().trim())
-            .where((e) => e.isNotEmpty)
-            .toSet()
-            .toList();
-      }
+    final interestsList = _decodeListOrJsonString(json['interests']);
+    if (interestsList != null) {
+      parsedInterests = interestsList
+          .map((e) => e.toString().trim())
+          .where((e) => e.isNotEmpty)
+          .toSet()
+          .toList();
     }
 
     List<Map<String, dynamic>> parsedSocialLinks = [];
-    if (json['socialLinks'] != null && json['socialLinks'] is List) {
-      for (final item in json['socialLinks'] as List) {
+    final socialLinksList = _decodeListOrJsonString(json['socialLinks']);
+    if (socialLinksList != null) {
+      for (final item in socialLinksList) {
         if (item is Map) {
           parsedSocialLinks.add(Map<String, dynamic>.from(item));
         } else if (item is String && item.trim().isNotEmpty) {

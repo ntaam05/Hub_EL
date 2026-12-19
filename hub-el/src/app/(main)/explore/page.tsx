@@ -80,7 +80,8 @@ function ExploreContent() {
                 return (
                   // ĐỔI THÀNH flex-row ĐỂ LUÔN XẾP NGANG TRÊN MOBILE, giảm gap và padding
                   <div key={vid.videoId || index} onClick={() => handleNavigate(vid)}
-                    className="flex flex-row gap-3 md:gap-4 w-full cursor-pointer group mb-3 md:mb-6 hover:bg-slate-50 dark:hover:bg-white/5 p-2 rounded-xl transition-all items-start md:items-stretch"
+                    className="ux-item-reveal flex flex-row gap-3 md:gap-4 w-full cursor-pointer group mb-3 md:mb-6 hover:bg-slate-50 dark:hover:bg-white/5 p-2 rounded-xl transition-all items-start md:items-stretch"
+                    style={{ "--stagger": `${Math.min(index, 10) * 45}ms` } as React.CSSProperties}
                   >
                     {/* BÓP NHỎ THUMBNAIL TRÊN MOBILE: w-[140px] */}
                     <div className="relative w-[140px] sm:w-[200px] md:w-[360px] aspect-video rounded-xl overflow-hidden flex-shrink-0 bg-slate-200 dark:bg-slate-800">

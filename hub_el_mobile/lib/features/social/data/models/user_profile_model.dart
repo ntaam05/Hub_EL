@@ -29,19 +29,28 @@ class UserProfileModel extends UserProfileEntity {
       status = FriendshipStatus.blocked;
     }
 
+    final rawStreak = json['streak'] ?? json['currentStreak'];
+    final rawExp = json['experience'] ?? json['xp'];
+    final rawFriends = json['friends'];
+    final friendsCount = (json['friendsCount'] is num)
+        ? (json['friendsCount'] as num).toInt()
+        : (rawFriends is List ? rawFriends.length : 0);
+
     return UserProfileModel(
       id: json['id']?.toString() ?? '',
       name: json['name']?.toString() ?? 'Người dùng',
       username: json['username']?.toString(),
-      image: json['image']?.toString(),
+      image: json['displayAvatar']?.toString() ??
+          json['avatar']?.toString() ??
+          json['image']?.toString(),
       bio: json['bio']?.toString(),
       level: (json['level'] is num) ? (json['level'] as num).toInt() : 1,
-      streak: (json['streak'] is num) ? (json['streak'] as num).toInt() : 0,
-      experience: (json['experience'] is num) ? (json['experience'] as num).toInt() : 0,
-      isOnline: json['isOnline'] == true,
+      streak: (rawStreak is num) ? rawStreak.toInt() : 0,
+      experience: (rawExp is num) ? rawExp.toInt() : 0,
+      isOnline: json['isOnline'] == true || json['isActive'] == true,
       friendshipStatus: status,
       isProfileHidden: json['isProfileHidden'] == true,
-      friendsCount: (json['friendsCount'] is num) ? (json['friendsCount'] as num).toInt() : 0,
+      friendsCount: friendsCount,
       mutualFriendsCount: (json['mutualFriendsCount'] is num)
           ? (json['mutualFriendsCount'] as num).toInt()
           : 0,

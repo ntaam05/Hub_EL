@@ -1,10 +1,14 @@
 "use server";
 
+import { requireAdminAction } from "@/lib/auth-guard";
+
 import { prisma } from "@/lib/prisma";
 import { revalidatePath } from "next/cache";
 
 // Lấy toàn bộ từ khóa
 export async function getKeywordsAction() {
+  const guard = await requireAdminAction();
+  if (!guard.ok) return { success: false, code: guard.code, error: guard.error };
   try {
     const keywords = await prisma.filterKeyword.findMany({
       orderBy: { createdAt: 'desc' }
@@ -17,6 +21,8 @@ export async function getKeywordsAction() {
 
 // Thêm từ khóa mới
 export async function addKeywordAction(word: string, type: "BLACKLIST" | "WHITELIST") {
+  const guard = await requireAdminAction();
+  if (!guard.ok) return { success: false, code: guard.code, error: guard.error };
   try {
     const cleanWord = word.trim().toLowerCase();
     if (!cleanWord) return { success: false, error: "Từ khóa không được để trống" };
@@ -37,6 +43,8 @@ export async function addKeywordAction(word: string, type: "BLACKLIST" | "WHITEL
 
 // Bật/Tắt trạng thái hoạt động của từ khóa
 export async function toggleKeywordAction(id: number, currentStatus: boolean) {
+  const guard = await requireAdminAction();
+  if (!guard.ok) return { success: false, code: guard.code, error: guard.error };
   try {
     await prisma.filterKeyword.update({
       where: { id },
@@ -51,6 +59,8 @@ export async function toggleKeywordAction(id: number, currentStatus: boolean) {
 
 // Xóa vĩnh viễn từ khóa
 export async function deleteKeywordAction(id: number) {
+  const guard = await requireAdminAction();
+  if (!guard.ok) return { success: false, code: guard.code, error: guard.error };
   try {
     await prisma.filterKeyword.delete({ where: { id } });
     revalidatePath('/admin/keywords');

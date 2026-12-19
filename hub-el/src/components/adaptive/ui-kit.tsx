@@ -44,12 +44,13 @@ export function useLoader<T>(key: string | null, load: () => Promise<InsightsRes
     };
   }, [fullKey]);
 
-  const value = fullKey !== null && result?.key === fullKey ? result.value : null;
+  const isStale = fullKey !== null && result?.key !== fullKey;
+  const value = fullKey !== null ? result?.value ?? null : null;
   const retry = useCallback(() => setNonce((n) => n + 1), []);
-  return { value, loading: fullKey !== null && value === null, retry };
+  return { value, loading: fullKey !== null && value === null, refreshing: isStale && value !== null, retry };
 }
 
-export const card = "bg-white dark:bg-[#111827] rounded-3xl border border-slate-200 dark:border-slate-800 shadow-sm";
+export const card = "dash-card rounded-2xl";
 
 export function SectionTitle({ icon: Icon, title, subtitle }: { icon: LucideIcon; title: string; subtitle?: string }) {
   return (

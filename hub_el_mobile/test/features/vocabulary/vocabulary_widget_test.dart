@@ -1,6 +1,8 @@
 import 'package:flutter/material.dart';
+import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
+import 'package:hub_el_mobile/core/network/api_result.dart';
 import 'package:hub_el_mobile/features/vocabulary/domain/entities/vocabulary_entities.dart';
 import 'package:hub_el_mobile/features/vocabulary/presentation/cubit/vocabulary_state.dart';
 import 'package:hub_el_mobile/features/vocabulary/presentation/widgets/vocabulary_card.dart';
@@ -8,6 +10,48 @@ import 'package:hub_el_mobile/features/vocabulary/presentation/widgets/vocabular
 import 'package:hub_el_mobile/features/vocabulary/presentation/widgets/vocabulary_dashboard_header.dart';
 import 'package:hub_el_mobile/features/vocabulary/presentation/widgets/vocabulary_detail_sheet.dart';
 import 'package:hub_el_mobile/features/vocabulary/presentation/widgets/vocabulary_filter_bar.dart';
+import 'package:hub_el_mobile/features/wiki/domain/entities/user_inventory_entity.dart';
+import 'package:hub_el_mobile/features/wiki/domain/entities/wiki_study_card_entity.dart';
+import 'package:hub_el_mobile/features/wiki/domain/entities/wiki_study_result_entity.dart';
+import 'package:hub_el_mobile/features/wiki/domain/entities/wiki_study_session_entity.dart';
+import 'package:hub_el_mobile/features/wiki/domain/repositories/wiki_repository.dart';
+import 'package:hub_el_mobile/features/wiki/presentation/screens/wiki_study_screen.dart';
+
+class _FakeWikiRepository implements IWikiRepository {
+  @override
+  Future<ApiResult<List<UserInventoryEntity>>> getInventory() async =>
+      const ApiFailure(message: 'stub');
+
+  @override
+  Future<ApiResult<WikiStudyCardEntity>> getWikiStudyCard(int cardId) async =>
+      const ApiFailure(message: 'Thẻ thử nghiệm', code: 'NOT_FOUND');
+
+  @override
+  Future<ApiResult<WikiStudySessionEntity>> generateWikiStudy({
+    required int cardId,
+    String? language,
+    String? level,
+    int? numQs,
+    int? timeLimit,
+    int? wordMin,
+    int? wordMax,
+    List<String>? quizTypes,
+  }) async =>
+      const ApiFailure(message: 'stub');
+
+  @override
+  Future<ApiResult<WikiStudyResultEntity>> finishWikiStudy({
+    required String sessionId,
+    String? sessionToken,
+    required List<dynamic> answers,
+    int? cardId,
+  }) async =>
+      const ApiFailure(message: 'stub');
+
+  @override
+  Future<ApiResult<Map<String, dynamic>>> keepWikiCardStar(int attemptId) async =>
+      const ApiFailure(message: 'stub');
+}
 
 void main() {
   Widget createWidgetForTesting(Widget child) {
@@ -200,6 +244,57 @@ void main() {
       await tester.tap(find.text('XEM NGỮ CẢNH TRONG BÀI HỌC'));
       await tester.pumpAndSettle();
       expect(viewedContext, true);
+    });
+
+    testWidgets(
+        'Bấm ĐẾN BÀI HỌC WIKI NÀY trên VocabularyContextModal mở WikiStudyScreen không crash ProviderNotFoundException',
+        (tester) async {
+      const contextData = VocabularyContextEntity(
+        cardId: 42,
+        cardTitle: 'Tsakkar Mountain',
+        rarity: 'RARE',
+        targetWord: 'hiking',
+        simplifiedText: 'Hiking in nature is wonderful.',
+        found: true,
+      );
+
+      await tester.pumpWidget(
+        RepositoryProvider<IWikiRepository>(
+          create: (_) => _FakeWikiRepository(),
+          child: MaterialApp(
+            home: Scaffold(
+              body: Builder(
+                builder: (btnCtx) => ElevatedButton(
+                  onPressed: () {
+                    showModalBottomSheet(
+                      context: btnCtx,
+                      isScrollControlled: true,
+                      builder: (modalCtx) => VocabularyContextModal(
+                        contextData: contextData,
+                        isLoading: false,
+                        targetWord: 'hiking',
+                        onClose: () => Navigator.of(modalCtx).pop(),
+                      ),
+                    );
+                  },
+                  child: const Text('OPEN_MODAL'),
+                ),
+              ),
+            ),
+          ),
+        ),
+      );
+
+      await tester.tap(find.text('OPEN_MODAL'));
+      await tester.pumpAndSettle();
+
+      await tester.ensureVisible(find.text('ĐẾN BÀI HỌC WIKI NÀY'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('ĐẾN BÀI HỌC WIKI NÀY'));
+      await tester.pumpAndSettle();
+
+      expect(find.byType(WikiStudyScreen), findsOneWidget);
+      expect(tester.takeException(), isNull);
     });
   });
 }

@@ -2,6 +2,12 @@
 
 import { useEffect } from "react";
 import Link from "next/link";
+import { useRouter } from "next/navigation";
+import { signOut, useSession } from "next-auth/react";
+import {
+  clearActiveTabSession,
+  shouldAutoRestoreSession,
+} from "@/lib/remember-me";
 import { 
   Zap, BrainCircuit, ShieldCheck, Star, 
   ChevronDown, Sparkles, ArrowRight, Trophy, 
@@ -9,6 +15,21 @@ import {
 } from "lucide-react";
 
 export default function HomePage() {
+  const router = useRouter();
+  const { status } = useSession();
+
+  // Chỉ vào thẳng Dashboard nếu đã chọn "Ghi nhớ tôi" hoặc đang trong phiên tab hiện tại
+  useEffect(() => {
+    if (status === "authenticated") {
+      if (shouldAutoRestoreSession()) {
+        router.replace("/dashboard");
+      } else {
+        clearActiveTabSession();
+        signOut({ redirect: false });
+      }
+    }
+  }, [status, router]);
+
   // Hiệu ứng cuộn chuột hiển thị tính năng (Scroll Reveal)
   useEffect(() => {
     const observer = new IntersectionObserver((entries) => {

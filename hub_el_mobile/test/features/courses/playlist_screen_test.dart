@@ -25,11 +25,11 @@ void main() {
         thumbnailUrl: '',
         totalVideos: 3,
         videoIds: 'vid1,vid2,vid3',
-        videoScore: 40,
-        summaryScore: 45,
-        finalScore: 85,
+        videoScore: 100,
+        summaryScore: 80,
+        finalScore: 90,
         grade: 'Xuất sắc',
-        isCompleted: false,
+        isCompleted: true,
       );
 
       await tester.pumpWidget(
@@ -48,9 +48,9 @@ void main() {
       expect(find.text('BẮT ĐẦU HỌC'), findsOneWidget);
       expect(find.text('ĐÃ LƯU'), findsOneWidget);
 
-      // Verify scores
-      expect(find.text('40/50'), findsOneWidget);
-      expect(find.text('45/50'), findsOneWidget);
+      // Verify scores on unified /100 scale
+      expect(find.text('100/100'), findsOneWidget);
+      expect(find.text('80/100'), findsOneWidget);
       expect(find.text('Xuất sắc'), findsOneWidget);
 
       // Let any pending microtasks finish before tear down

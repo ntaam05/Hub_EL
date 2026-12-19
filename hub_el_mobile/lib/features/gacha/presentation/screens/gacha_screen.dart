@@ -19,6 +19,8 @@ import '../widgets/gacha_info_modal.dart';
 import '../widgets/gacha_result_view.dart';
 import '../widgets/gacha_roll_button.dart';
 import '../widgets/gacha_sacred_tree_widget.dart';
+import '../../../authentication/presentation/bloc/auth_bloc.dart';
+import '../../../authentication/presentation/bloc/auth_event.dart';
 import '../../../wiki/presentation/bloc/wiki_manager_bloc.dart';
 import '../../../wiki/presentation/bloc/wiki_manager_event.dart';
 import '../../../wiki/presentation/screens/wiki_manager_screen.dart';
@@ -66,6 +68,22 @@ class _GachaScreenView extends StatelessWidget {
       backgroundColor: const Color(0xFF0B1120),
       body: SafeArea(
         child: BlocConsumer<GachaBloc, GachaState>(
+          listenWhen: (previous, current) {
+            if (current is GachaLoaded &&
+                current.errorMessage != null &&
+                (previous is! GachaLoaded || previous.errorMessage != current.errorMessage)) {
+              return true;
+            }
+            final prevRevealed = previous is GachaLoaded &&
+                previous.rollState == GachaAnimationState.revealed;
+            final currRevealed = current is GachaLoaded &&
+                current.rollState == GachaAnimationState.revealed;
+            if (!prevRevealed && currRevealed) return true;
+            final prevExchange = previous is GachaLoaded ? previous.exchangeMessage : null;
+            final currExchange = current is GachaLoaded ? current.exchangeMessage : null;
+            if (currExchange != null && currExchange != prevExchange) return true;
+            return false;
+          },
           listener: (context, state) {
             if (state is GachaLoaded && state.errorMessage != null) {
               ScaffoldMessenger.of(context).showSnackBar(
@@ -74,6 +92,14 @@ class _GachaScreenView extends StatelessWidget {
                   backgroundColor: const Color(0xFFEF4444),
                 ),
               );
+            }
+            if (state is GachaLoaded &&
+                state.errorMessage == null &&
+                (state.rollState == GachaAnimationState.revealed ||
+                    state.exchangeMessage != null)) {
+              try {
+                context.read<AuthBloc>().add(const AuthUserRefreshed());
+              } catch (_) {}
             }
           },
           builder: (context, state) {

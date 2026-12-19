@@ -1,20 +1,23 @@
 import { Sidebar } from "@/components/layout/sidebar";
 import { Header } from "@/components/layout/header";
 import { MobileNav } from "@/components/layout/mobile-nav";
+import { PageTransition } from "@/components/layout/PageTransition";
+import { RememberMeGuard } from "@/components/auth/RememberMeGuard";
 
 export default function MainLayout({ children }: { children: React.ReactNode }) {
   return (
-    <div className="flex h-screen overflow-hidden bg-slate-50 dark:bg-slate-950">
+    <div className="fixed inset-0 md:static flex h-dvh overflow-hidden bg-slate-50 dark:bg-slate-950">
+      <RememberMeGuard />
       {/* Sidebar - Cố định bên trái trên Desktop */}
       <Sidebar />
 
-      <div className="flex-1 flex flex-col relative min-w-0 h-full">
+      <div className="flex-1 flex flex-col relative min-w-0 min-h-0 h-full">
         {/* Header - Thanh trên cùng cố định */}
         <Header />
 
         {/* Vùng nội dung*/}
-        <main className="flex-1 overflow-y-auto overflow-x-hidden scroll-smooth relative">
-          {children}
+        <main className="flex-1 min-h-0 overflow-y-auto overflow-x-hidden scroll-smooth relative">
+          <PageTransition>{children}</PageTransition>
         </main>
       </div>
 

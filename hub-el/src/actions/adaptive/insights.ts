@@ -13,6 +13,7 @@ import {
 import { getExternalVideos, getRecommendations, type RecommendedVideo, type TopicRecommendation } from "@/services/adaptive/recommendation.service";
 import { getInsight, type InsightResponse } from "@/services/adaptive/insight.service";
 import { createPractice, PracticeError, submitPractice, type PracticeErrorCode, type PracticeResult, type PracticeSet } from "@/services/adaptive/practice.service";
+import { recordQuizSessionLearningSafely } from "@/services/adaptive/quiz-session-learning.service";
 
 export type InsightsOverview = Awaited<ReturnType<typeof getAdaptiveOverview>>;
 export type InsightsTopicPage = Awaited<ReturnType<typeof listUserTopics>>;
@@ -104,4 +105,35 @@ export async function submitPracticeAction(practiceToken: string, answers: { que
 
 export async function getAiInsightAction(): Promise<InsightsResult<InsightResponse>> {
   return withUser(async (userId) => ({ success: true, data: await getInsight(userId) }));
+}
+
+export async function recordReviewQuizLearningAction(input: {
+  youtubeVideoId: string;
+  questions: Array<{
+    id: string;
+    questionText: string;
+    optionA: string;
+    optionB: string;
+    optionC: string;
+    optionD: string;
+    correctAnswer: string;
+    explanation?: string;
+  }>;
+  verifiedAnswers: Array<{
+    questionId: string;
+    selectedOption: string;
+    isCorrect: boolean;
+  }>;
+}): Promise<InsightsResult<{ recorded: number }>> {
+  return withUser(async (userId) => {
+    const res = await recordQuizSessionLearningSafely({
+      userId,
+      sessionId: `review-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
+      youtubeVideoId: input.youtubeVideoId,
+      questions: input.questions,
+      verifiedAnswers: input.verifiedAnswers,
+      defaultDifficulty: 3,
+    });
+    return { success: true, data: { recorded: res && res.status === "RECORDED" ? res.recorded : 0 } };
+  });
 }

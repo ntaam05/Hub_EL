@@ -4,6 +4,8 @@ import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:image_picker/image_picker.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
 import 'package:url_launcher/url_launcher.dart';
+import '../../../../core/network/api_result.dart';
+import '../../../../core/network/dio_client_provider.dart';
 import '../../../../core/theme/app_colors.dart';
 import '../../../../core/theme/app_spacing.dart';
 import '../../../../core/theme/app_text_styles.dart';
@@ -11,6 +13,8 @@ import '../../../../core/utils/avatar_image_helper.dart';
 import '../../../../shared/widgets/lucian_widgets.dart';
 import '../../../authentication/presentation/bloc/auth_bloc.dart';
 import '../../../authentication/presentation/bloc/auth_event.dart';
+import '../../../settings/data/datasources/settings_remote_data_source.dart';
+import '../../../settings/presentation/cubit/settings_cubit.dart';
 import '../cubit/profile_cubit.dart';
 import '../cubit/profile_state.dart';
 import '../widgets/avatar_preview_dialog.dart';
@@ -84,6 +88,16 @@ class _ProfileScreenState extends State<ProfileScreen> {
     }
   }
 
+  Future<ApiResult<List<String>>> _loadInterestTags() async {
+    try {
+      final useCase = context.read<SettingsCubit>().getInterestTagsUseCase;
+      if (useCase != null) {
+        return await useCase();
+      }
+    } catch (_) {}
+    return SettingsRemoteDataSourceImpl(dioClient: resolveDioClient(context)).getInterestTags();
+  }
+
   void _openEditProfileDialog() {
     final state = context.read<ProfileCubit>().state;
     if (state.profile == null) return;
@@ -92,6 +106,7 @@ class _ProfileScreenState extends State<ProfileScreen> {
       context: context,
       builder: (_) => EditProfileDialog(
         profile: state.profile!,
+        loadInterestTags: _loadInterestTags,
         onSave: (request) async {
           final ok = await context.read<ProfileCubit>().updateProfile(request);
           if (ok && mounted) {

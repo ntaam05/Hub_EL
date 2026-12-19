@@ -1,193 +1,363 @@
 "use client";
 
-import React, { useState, useEffect } from 'react';
-import { ArrowLeft, Loader2, CheckCircle, XCircle, RotateCcw } from 'lucide-react';
-import { useRouter } from 'next/navigation';
-import { useSession } from 'next-auth/react';
-import { saveQuizAttemptAction } from '@/actions/quiz/attempt';
-import { buildQuizAnswers } from '@/lib/adaptive/quiz-answers';
-import { updateTaskProgressAction } from '@/actions/quests/progress';
+import React, { useState, useEffect } from "react";
+import { ArrowLeft, Loader2, CheckCircle, XCircle, RotateCcw, Sparkles } from "lucide-react";
+import { useRouter } from "next/navigation";
+import { useSession } from "next-auth/react";
+import { recordReviewQuizLearningAction } from "@/actions/adaptive/insights";
+import "../dashboard/lucian-dashboard.css";
+
+const METEORS = [
+  { top: "8%", left: "24%", len: "145px", dur: "4.8s", del: "0.2s" },
+  { top: "22%", left: "66%", len: "175px", dur: "5.5s", del: "1.4s" },
+  { top: "45%", left: "44%", len: "155px", dur: "5.1s", del: "0.8s" },
+  { top: "68%", left: "80%", len: "135px", dur: "4.6s", del: "2.3s" },
+];
+
+const OPTION_LETTERS = ["A", "B", "C", "D"] as const;
+
+function getOptionText(q: any, opt: (typeof OPTION_LETTERS)[number]): string {
+  const idx = OPTION_LETTERS.indexOf(opt);
+  return String(q[`option${opt}`] || q.options?.[idx] || "").trim();
+}
+
+function getCorrectLetter(q: any): string {
+  const raw = String(q.correctAnswer || "").trim();
+  if ((OPTION_LETTERS as readonly string[]).includes(raw.toUpperCase())) {
+    return raw.toUpperCase();
+  }
+  for (const opt of OPTION_LETTERS) {
+    if (getOptionText(q, opt) === raw) return opt;
+  }
+  return "A";
+}
 
 export default function HistoryQuizzRoomPage() {
   const router = useRouter();
   const { data: session } = useSession();
-  
+
   const [video, setVideo] = useState<any>(null);
   const [quizzes, setQuizzes] = useState<any[]>([]);
-  const [userAnswers, setUserAnswers] = useState<any>({}); 
-  const [isSubmitting, setIsSubmitting] = useState(false);
+  const [userAnswers, setUserAnswers] = useState<Record<number, string>>({});
   const [hasSubmitted, setHasSubmitted] = useState(false);
+  const [submitting, setSubmitting] = useState(false);
+  const [syncedAdaptive, setSyncedAdaptive] = useState(false);
 
-  // LẤY DỮ LIỆU TỪ HÀNH LÝ TRUYỀN SANG
   useEffect(() => {
-    const savedState = sessionStorage.getItem('routeState');
+    const savedState = sessionStorage.getItem("routeState");
     if (savedState) {
       try {
         const parsed = JSON.parse(savedState);
         if (parsed.isReviewMode && parsed.pastQuizData) {
-           setVideo(parsed.video);
-           
-           let pastQs = parsed.pastQuizData;
-           if (typeof pastQs === 'string') pastQs = JSON.parse(pastQs);
-           if (typeof pastQs === 'string') pastQs = JSON.parse(pastQs); 
-           
-           if (!Array.isArray(pastQs) && pastQs.questions) {
-               pastQs = pastQs.questions;
-           }
-           
-           setQuizzes(pastQs || []);
+          setVideo(parsed.video);
+
+          let pastQs = parsed.pastQuizData;
+          if (typeof pastQs === "string") pastQs = JSON.parse(pastQs);
+          if (typeof pastQs === "string") pastQs = JSON.parse(pastQs);
+
+          if (!Array.isArray(pastQs) && pastQs.questions) {
+            pastQs = pastQs.questions;
+          }
+
+          setQuizzes(pastQs || []);
         } else {
-            router.push('/quizzes'); 
+          router.push("/quizzes");
         }
-      } catch(e) { 
+      } catch (e) {
         console.error("Lỗi đọc dữ liệu ôn tập:", e);
-        router.push('/quizzes'); 
+        router.push("/quizzes");
       }
     } else {
-        router.push('/quizzes');
+      router.push("/quizzes");
     }
   }, [router]);
 
   const handleSubmitQuiz = async () => {
     if (!session?.user?.id) return alert("Vui lòng đăng nhập!");
-    let score = 0;
-    quizzes.forEach((q: any, i: number) => { 
-        const ansText = q[`option${userAnswers[i]}`] || q.options?.[userAnswers[i] === 'A' ? 0 : userAnswers[i] === 'B' ? 1 : userAnswers[i] === 'C' ? 2 : 3];
-        if (userAnswers[i] === q.correctAnswer || ansText === q.correctAnswer) score++; 
-    });
-    
-    setHasSubmitted(true); 
-    setIsSubmitting(true);
-    
-    try {
-      const res = await saveQuizAttemptAction({
-        userId: session.user.id as string, 
-        videoId: video.videoId || video.youtubeUrl, 
-        videoTitle: video.title,
-        channelName: video.channelTitle, 
-        score, 
-        correctCount: score, 
-        totalQuizzes: quizzes.length, 
-        questionsData: quizzes,
-        answers: buildQuizAnswers(quizzes, userAnswers)
-      });
-      if (res.success) {
-        updateTaskProgressAction(session.user.id as string, "QUIZ_ATTEMPT", quizzes.length);
-        
-        if (score > 0) {
-            updateTaskProgressAction(session.user.id as string, "QUIZ_CORRECT", score);
-        }
+    if (submitting) return;
+    setSubmitting(true);
+    setHasSubmitted(true);
 
-        window.dispatchEvent(new Event('quizCompleted'));
+    // Đánh giá lại kết quả vào hệ thống Adaptive Learning
+    const youtubeVideoId = String(video?.videoId || video?.youtubeUrl || "").trim();
+    if (youtubeVideoId && quizzes.length > 0) {
+      try {
+        const formattedQuestions = quizzes.map((q: any, idx: number) => ({
+          id: `rev-${idx + 1}`,
+          questionText: String(q.questionText || q.question || "").trim(),
+          optionA: getOptionText(q, "A"),
+          optionB: getOptionText(q, "B"),
+          optionC: getOptionText(q, "C"),
+          optionD: getOptionText(q, "D"),
+          correctAnswer: getCorrectLetter(q),
+          explanation: q.explanation ? String(q.explanation) : undefined,
+        }));
+
+        const verifiedAnswers = quizzes
+          .map((q: any, idx: number) => {
+            const selected = userAnswers[idx];
+            if (!selected) return null;
+            const correct = getCorrectLetter(q);
+            return {
+              questionId: `rev-${idx + 1}`,
+              selectedOption: selected,
+              isCorrect: selected === correct,
+            };
+          })
+          .filter((x): x is NonNullable<typeof x> => x !== null);
+
+        if (verifiedAnswers.length > 0) {
+          const res = await recordReviewQuizLearningAction({
+            youtubeVideoId,
+            questions: formattedQuestions,
+            verifiedAnswers,
+          });
+          if (res.success && res.data.recorded > 0) {
+            setSyncedAdaptive(true);
+          }
+        }
+      } catch (err) {
+        console.warn("Không thể đồng bộ kết quả ôn tập sang Adaptive Learning:", err);
       }
-    } catch (err) { console.error(err); }
-    setIsSubmitting(false);
+    }
+    setSubmitting(false);
   };
 
-  if (!video) return <div className="flex justify-center mt-40"><Loader2 className="w-12 h-12 animate-spin text-indigo-500 dark:text-[#00f2ff]" /></div>;
+  const handleRetryAgain = () => {
+    setUserAnswers({});
+    setHasSubmitted(false);
+    setSyncedAdaptive(false);
+    window.scrollTo({ top: 0, behavior: "smooth" });
+  };
+
+  if (!video) {
+    return (
+      <div className="ux dash-bg-gradient relative min-h-screen w-full flex items-center justify-center">
+        <Loader2 className="w-10 h-10 animate-spin text-[var(--ux-accent)]" />
+      </div>
+    );
+  }
+
+  const correctCount = quizzes.reduce((acc, q, idx) => {
+    const selected = userAnswers[idx];
+    if (!selected) return acc;
+    return acc + (selected === getCorrectLetter(q) ? 1 : 0);
+  }, 0);
+  const scorePercent = quizzes.length > 0 ? Math.round((correctCount / quizzes.length) * 100) : 0;
 
   return (
-    // 🚨 ĐÃ FIX: Bung nền ra 100% Ultrawide, thêm background 3D y hệt các trang khác
-    <div className="relative min-h-screen w-full bg-slate-50 dark:bg-[#020617] font-sans flex flex-col overflow-x-hidden">
-      
-      {/* 🚨 ĐÃ FIX: Lớp ánh sáng Glow và Pattern chìm */}
-      <div className="fixed inset-0 pointer-events-none z-0">
-         <div className="absolute top-0 left-1/2 -translate-x-1/2 w-[80vw] h-[500px] bg-indigo-500/15 dark:bg-cyan-600/10 rounded-full blur-[150px]" />
-         <div className="absolute inset-0 bg-[url('https://www.transparenttextures.com/patterns/cubes.png')] opacity-[0.03] dark:opacity-[0.02]" />
+    <div className="ux dash-bg-gradient relative min-h-screen w-full overflow-x-hidden">
+      {/* Hiệu ứng sao băng đồng bộ toàn hệ thống */}
+      <div className="dash-meteors" aria-hidden="true">
+        {METEORS.map((m, idx) => (
+          <span
+            key={idx}
+            className="dash-meteor"
+            style={
+              {
+                "--my": m.top,
+                "--mx": m.left,
+                "--mlen": m.len,
+                "--mdur": m.dur,
+                "--mdel": m.del,
+              } as React.CSSProperties
+            }
+          />
+        ))}
       </div>
 
-      {/* CHỈNH LẠI max-w-5xl CHO PHẦN CÂU HỎI ĐỂ ĐỌC CHỮ KHÔNG MỎI CỔ */}
-      <div className="animate-in fade-in slide-in-from-bottom-4 flex flex-col h-full relative w-full max-w-5xl mx-auto pb-32 md:pb-20 px-4 pt-6 md:pt-10 md:px-6 z-10">
-        
-        <button onClick={() => router.back()} className="flex items-center gap-1.5 md:gap-2 text-sm md:text-base text-slate-500 hover:text-indigo-600 dark:hover:text-[#00f2ff] mb-4 md:mb-6 font-bold transition-colors w-fit">
-          <ArrowLeft className="w-4 h-4 md:w-5 md:h-5" /> Trở về Danh sách Lịch sử
-        </button>
-
-        {/* KHU VỰC VIDEO (Đã bật Light Mode/Glassmorphism) */}
-        <div className="bg-white/90 dark:bg-[#151821]/90 backdrop-blur-xl border border-slate-200/50 dark:border-slate-700/50 rounded-2xl md:rounded-3xl p-4 md:p-6 shadow-sm mb-6 md:mb-8 flex flex-col md:flex-row gap-4 md:gap-6 items-center">
-           <div className="w-full md:w-[350px] aspect-video rounded-xl md:rounded-2xl overflow-hidden bg-slate-200 dark:bg-black shrink-0 shadow-md">
-              <iframe className="w-full h-full" src={`https://www.youtube.com/embed/${video.videoId || video.youtubeUrl}?controls=1`} allowFullScreen></iframe>
-           </div>
-           <div className="w-full">
-              <div className="inline-flex items-center gap-1.5 px-2.5 py-1 md:px-3 bg-indigo-100 text-indigo-700 dark:bg-[#00f2ff]/10 dark:text-[#00f2ff] rounded-full text-[10px] md:text-[11px] font-black uppercase mb-2 md:mb-3 tracking-wider">
-                 <RotateCcw className="w-3.5 h-3.5 md:w-4 md:h-4"/> CHẾ ĐỘ ÔN TẬP
-              </div>
-              <h2 className="text-lg md:text-xl font-bold text-slate-800 dark:text-white line-clamp-2 leading-snug" dangerouslySetInnerHTML={{ __html: video.title || "Bài ôn tập" }}></h2>
-              <p className="text-xs md:text-sm text-slate-500 dark:text-slate-400 mt-1.5 md:mt-2">Làm lại bài kiểm tra này để củng cố kiến thức và khắc phục lỗi sai của bạn!</p>
-           </div>
+      <div className="relative z-10 w-full px-4 sm:px-6 pb-28 md:pb-14 pt-5 space-y-6">
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <button
+            type="button"
+            onClick={() => router.back()}
+            className="inline-flex items-center gap-2 text-sm text-[var(--ux-ink-2)] hover:text-[var(--ux-accent)] font-semibold transition-colors"
+          >
+            <ArrowLeft className="w-4 h-4" /> Trở về Góc luyện tập
+          </button>
+          <button
+            type="button"
+            onClick={() => router.push("/insights")}
+            className="inline-flex items-center gap-1.5 rounded-xl border border-[var(--ux-line)] bg-[var(--ux-surface-2)] px-3.5 py-2 text-xs font-semibold text-[var(--ux-ink)] hover:border-[var(--ux-accent)] transition-colors"
+          >
+            <Sparkles className="w-3.5 h-3.5 text-[var(--ux-accent)]" /> Xem Phân tích học tập
+          </button>
         </div>
-        
-        {/* KHU VỰC CÂU HỎI */}
-        <div className="bg-transparent rounded-2xl md:rounded-3xl">
-          <h3 className="text-lg md:text-xl font-black mb-4 md:mb-6 border-b border-slate-200/50 dark:border-slate-700/50 pb-3 md:pb-4 flex items-center gap-2 text-slate-800 dark:text-white">
-              📝 Danh sách câu hỏi ({quizzes.length} câu)
-          </h3>
-          
+
+        {/* HERO VIDEO ÔN TẬP */}
+        <section
+          className="dash-hero-card ux-reveal rounded-2xl p-5 sm:p-6 flex flex-col lg:flex-row gap-5 items-center"
+          style={{ "--stagger": "0ms" } as React.CSSProperties}
+        >
+          <div className="w-full lg:w-[360px] aspect-video rounded-xl overflow-hidden bg-black shrink-0 border border-[var(--ux-line)] shadow-md">
+            <iframe
+              className="w-full h-full"
+              src={`https://www.youtube.com/embed/${video.videoId || video.youtubeUrl}?controls=1`}
+              allowFullScreen
+            />
+          </div>
+          <div className="w-full space-y-2.5">
+            <div className="inline-flex items-center gap-1.5 px-3 py-1 bg-[var(--ux-accent-soft)] text-[var(--ux-accent)] rounded-full text-xs font-bold uppercase tracking-wider">
+              <RotateCcw className="w-3.5 h-3.5" /> Chế độ ôn tập & cải thiện
+            </div>
+            <h1
+              className="text-xl sm:text-2xl font-bold text-[var(--ux-ink)] leading-snug"
+              dangerouslySetInnerHTML={{ __html: video.title || "Bài ôn tập" }}
+            />
+            <p className="text-sm text-[var(--ux-ink-2)]">
+              Làm lại bài kiểm tra này để củng cố kiến thức. Kết quả mới sẽ tự động cập nhật lại mức thành thạo (%) trong trang Phân tích học tập.
+            </p>
+          </div>
+        </section>
+
+        {/* KẾT QUẢ SAU KHI NỘP */}
+        {hasSubmitted && (
+          <section className="dash-card ux-reveal rounded-2xl p-5 border !border-[var(--ux-accent)]/40 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+            <div className="space-y-1">
+              <p className="text-xs font-bold uppercase tracking-wider text-[var(--ux-accent)]">
+                Kết quả làm lại
+              </p>
+              <div className="flex items-baseline gap-3">
+                <span className="text-3xl font-black text-[var(--ux-ink)] tabular-nums">
+                  {scorePercent}%
+                </span>
+                <span className="text-sm text-[var(--ux-ink-2)]">
+                  Đúng {correctCount}/{quizzes.length} câu
+                </span>
+              </div>
+              {syncedAdaptive && (
+                <p className="text-xs font-semibold text-emerald-500">
+                  ✓ Đã đánh giá lại và cập nhật kết quả mới vào Phân tích học tập.
+                </p>
+              )}
+            </div>
+            <div className="flex flex-wrap gap-2.5">
+              <button
+                type="button"
+                onClick={handleRetryAgain}
+                className="inline-flex items-center gap-1.5 rounded-xl border border-[var(--ux-line)] bg-[var(--ux-surface-2)] px-4 py-2.5 text-sm font-bold text-[var(--ux-ink)] hover:border-[var(--ux-accent)] transition-colors"
+              >
+                <RotateCcw className="w-4 h-4" /> Làm lại lần nữa
+              </button>
+              <button
+                type="button"
+                onClick={() => router.push("/insights")}
+                className="inline-flex items-center gap-1.5 rounded-xl bg-[var(--ux-accent)] px-4 py-2.5 text-sm font-bold text-white hover:opacity-90 transition-opacity"
+              >
+                <Sparkles className="w-4 h-4" /> Xem đánh giá mới
+              </button>
+            </div>
+          </section>
+        )}
+
+        {/* DANH SÁCH CÂU HỎI */}
+        <section className="space-y-4">
+          <div className="flex items-center justify-between border-b border-[var(--ux-line)] pb-3">
+            <h2 className="text-lg font-bold text-[var(--ux-ink)]">
+              Danh sách câu hỏi ({quizzes.length} câu)
+            </h2>
+            <span className="text-xs font-semibold text-[var(--ux-ink-3)] tabular-nums">
+              Đã chọn {Object.keys(userAnswers).length}/{quizzes.length}
+            </span>
+          </div>
+
           {quizzes.length === 0 ? (
-             <p className="text-slate-500 dark:text-slate-400 text-center text-sm md:text-base py-10">Đang tải câu hỏi hoặc bài tập này không có dữ liệu...</p>
+            <div className="dash-card rounded-2xl p-10 text-center text-sm text-[var(--ux-ink-2)]">
+              Đang tải câu hỏi hoặc bài tập này không có dữ liệu...
+            </div>
           ) : (
-            <div className="space-y-4 md:space-y-6">
+            <div className="space-y-4">
               {quizzes.map((q: any, index: number) => {
-                const ansText = q[`option${userAnswers[index]}`] || q.options?.[userAnswers[index] === 'A' ? 0 : userAnswers[index] === 'B' ? 1 : userAnswers[index] === 'C' ? 2 : 3];
-                const isUserCorrect = userAnswers[index] === q.correctAnswer || ansText === q.correctAnswer;
+                const correctLetter = getCorrectLetter(q);
+                const isUserCorrect = userAnswers[index] === correctLetter;
 
                 return (
-                  // 🚨 ĐÃ FIX: Thẻ Card cho từng câu hỏi bật Glassmorphism
-                  <div key={index} className="p-4 md:p-8 rounded-2xl md:rounded-[32px] shadow-sm border border-slate-200/50 dark:border-slate-700/50 bg-white/90 dark:bg-[#151821]/90 backdrop-blur-xl transition-all hover:shadow-md hover:border-indigo-300 dark:hover:border-slate-600">
-                    <p className="font-bold text-base md:text-xl mb-4 md:mb-6 text-slate-800 dark:text-slate-100 leading-relaxed">
-                        <span className="text-indigo-600 dark:text-[#00f2ff] mr-1 md:mr-2">Câu {index + 1}:</span> 
-                        {q.questionText || q.question}
+                  <div
+                    key={index}
+                    className="dash-card ux-item-reveal p-5 sm:p-6 rounded-2xl transition-all"
+                    style={{ "--stagger": `${Math.min(index, 8) * 45}ms` } as React.CSSProperties}
+                  >
+                    <p className="font-bold text-base sm:text-lg mb-4 text-[var(--ux-ink)] leading-relaxed">
+                      <span className="text-[var(--ux-accent)] mr-2">Câu {index + 1}:</span>
+                      {q.questionText || q.question}
                     </p>
 
-                    <div className="grid grid-cols-1 md:grid-cols-2 gap-3 md:gap-4 text-xs md:text-sm">
-                      {['A', 'B', 'C', 'D'].map(opt => {
-                        const optionText = q[`option${opt}`] || q.options?.[opt === 'A' ? 0 : opt === 'B' ? 1 : opt === 'C' ? 2 : 3];
+                    <div className="grid grid-cols-1 md:grid-cols-2 gap-3 text-sm">
+                      {OPTION_LETTERS.map((opt) => {
+                        const optionText = getOptionText(q, opt);
                         if (!optionText) return null;
 
-                        const isSelected = userAnswers[index] === opt || userAnswers[index] === optionText;
-                        const isCorrectOpt = q.correctAnswer === opt || q.correctAnswer === optionText;
-                        
-                        // 🚨 ĐÃ FIX: Logic đổi màu cho cả 2 mode (Light/Dark)
-                        let btnStyle = "bg-slate-50 border-slate-200 hover:bg-slate-100 text-slate-700 dark:bg-[#11111a] dark:border-[#1a1a24] dark:hover:bg-[#1f1f2e] dark:text-slate-300";
-                        
+                        const isSelected = userAnswers[index] === opt;
+                        const isCorrectOpt = correctLetter === opt;
+
+                        let btnStyle =
+                          "bg-[var(--ux-surface-2)] border-[var(--ux-line)] hover:border-[var(--ux-accent)]/60 text-[var(--ux-ink)]";
+
                         if (hasSubmitted) {
                           if (isCorrectOpt) {
-                              btnStyle = "bg-green-50 border-green-500 text-green-700 font-bold shadow-sm dark:bg-green-500/10 dark:text-green-400 dark:shadow-green-500/20";
+                            btnStyle =
+                              "bg-emerald-500/10 border-emerald-500 text-emerald-700 dark:text-emerald-300 font-bold";
                           } else if (isSelected && !isCorrectOpt) {
-                              btnStyle = "bg-red-50 border-red-500 text-red-700 font-bold shadow-sm dark:bg-red-500/10 dark:text-red-400 dark:shadow-red-500/20";
+                            btnStyle =
+                              "bg-rose-500/10 border-rose-500 text-rose-700 dark:text-rose-300 font-bold";
                           } else {
-                              btnStyle = "opacity-50 bg-slate-50 border-slate-200 text-slate-500 dark:bg-[#11111a] dark:border-[#1a1a24] dark:text-slate-500"; 
+                            btnStyle =
+                              "opacity-50 bg-[var(--ux-surface-2)] border-[var(--ux-line)] text-[var(--ux-ink-3)]";
                           }
                         } else if (isSelected) {
-                          btnStyle = "bg-indigo-50 border-indigo-500 text-indigo-700 font-bold shadow-sm dark:bg-[#00f2ff]/10 dark:border-[#00f2ff] dark:text-[#00f2ff] dark:shadow-[#00f2ff]/20";
+                          btnStyle =
+                            "bg-[var(--ux-accent-soft)] border-[var(--ux-accent)] text-[var(--ux-accent)] font-bold";
                         }
 
                         return (
-                          <button 
-                            key={opt} 
-                            onClick={() => !hasSubmitted && setUserAnswers({ ...userAnswers, [index]: opt })} 
-                            disabled={hasSubmitted} 
-                            className={`p-3 md:p-4 rounded-xl md:rounded-2xl border text-left flex justify-between items-center transition-all duration-300 ${btnStyle}`}
+                          <button
+                            key={opt}
+                            type="button"
+                            onClick={() => !hasSubmitted && setUserAnswers({ ...userAnswers, [index]: opt })}
+                            disabled={hasSubmitted}
+                            className={`p-3.5 rounded-xl border text-left flex justify-between items-center gap-2 transition-all ${btnStyle}`}
                           >
                             <span className="leading-relaxed">
-                                <span className="font-black mr-1 md:mr-2 opacity-60">{opt}.</span> 
-                                {optionText}
+                              <span className="font-black mr-2 opacity-70">{opt}.</span>
+                              {optionText}
                             </span>
-                            {hasSubmitted && isCorrectOpt && <CheckCircle className="w-4 h-4 md:w-5 md:h-5 shrink-0 opacity-100" />}
-                            {hasSubmitted && isSelected && !isCorrectOpt && <XCircle className="w-4 h-4 md:w-5 md:h-5 shrink-0 opacity-100" />}
+                            {hasSubmitted && isCorrectOpt && <CheckCircle className="w-5 h-5 shrink-0" />}
+                            {hasSubmitted && isSelected && !isCorrectOpt && <XCircle className="w-5 h-5 shrink-0" />}
                           </button>
                         );
                       })}
                     </div>
 
                     {hasSubmitted && (
-                      <div className={`mt-4 md:mt-6 p-4 md:p-6 rounded-xl md:rounded-2xl text-xs md:text-sm border ${isUserCorrect ? 'bg-green-50 border-green-200 dark:bg-green-500/5 dark:border-green-500/20' : 'bg-red-50 border-red-200 dark:bg-red-500/5 dark:border-red-500/20'}`}>
-                        <p className={`font-black text-sm md:text-base mb-1.5 md:mb-2 flex items-center gap-1.5 md:gap-2 ${isUserCorrect ? 'text-green-600 dark:text-green-400' : 'text-red-600 dark:text-red-400'}`}>
-                          {isUserCorrect ? <><CheckCircle className="w-4 h-4 md:w-5 md:h-5" /> CHÍNH XÁC</> : <><XCircle className="w-4 h-4 md:w-5 md:h-5" /> CHƯA CHÍNH XÁC</>}
+                      <div
+                        className={`mt-4 p-4 rounded-xl text-sm border ${
+                          isUserCorrect
+                            ? "bg-emerald-500/10 border-emerald-500/30"
+                            : "bg-rose-500/10 border-rose-500/30"
+                        }`}
+                      >
+                        <p
+                          className={`font-bold mb-1 flex items-center gap-1.5 ${
+                            isUserCorrect
+                              ? "text-emerald-600 dark:text-emerald-400"
+                              : "text-rose-600 dark:text-rose-400"
+                          }`}
+                        >
+                          {isUserCorrect ? (
+                            <>
+                              <CheckCircle className="w-4 h-4" /> CHÍNH XÁC
+                            </>
+                          ) : (
+                            <>
+                              <XCircle className="w-4 h-4" /> CHƯA CHÍNH XÁC
+                            </>
+                          )}
                         </p>
-                        <p className="text-slate-700 dark:text-slate-300 leading-relaxed">
-                          <span className="font-bold opacity-70">Giải thích:</span> {q.explanation}
-                        </p>
+                        {q.explanation && (
+                          <p className="text-[var(--ux-ink-2)] leading-relaxed">
+                            <span className="font-semibold">Giải thích:</span> {q.explanation}
+                          </p>
+                        )}
                       </div>
                     )}
                   </div>
@@ -195,25 +365,25 @@ export default function HistoryQuizzRoomPage() {
               })}
             </div>
           )}
-          
-          {/* NÚT NỘP BÀI (Tự động thích ứng màu) */}
+
           {!hasSubmitted && quizzes.length > 0 && (
-              <div className="fixed bottom-20 md:static md:bottom-auto left-1/2 -translate-x-1/2 md:translate-x-0 w-full md:w-auto max-w-sm md:max-w-none px-4 md:px-0 z-50 mt-0 md:mt-10 flex justify-end">
-                  <button 
-                    onClick={handleSubmitQuiz} 
-                    disabled={isSubmitting || Object.keys(userAnswers).length === 0} 
-                    className={`w-full md:w-auto px-6 md:px-10 py-3.5 md:py-4 rounded-xl md:rounded-2xl font-black text-white shadow-xl transition-all active:scale-95 text-base md:text-lg flex items-center justify-center md:justify-start gap-2 md:gap-3
-                      ${Object.keys(userAnswers).length === 0 
-                        ? 'bg-slate-300 text-slate-500 dark:bg-slate-800 cursor-not-allowed opacity-50' 
-                        : 'bg-indigo-600 hover:bg-indigo-700 shadow-indigo-200 dark:bg-[#00f2ff] dark:text-black dark:hover:bg-[#00d4ff] dark:shadow-[#00f2ff]/20'
-                      }`}
-                  >
-                    {isSubmitting ? <Loader2 className="w-5 h-5 md:w-6 h-6 animate-spin" /> : <CheckCircle className="w-5 h-5 md:w-6 h-6"/>} 
-                    {isSubmitting ? 'ĐANG CHẤM ĐIỂM...' : 'NỘP BÀI ÔN TẬP'}
-                  </button>
-              </div>
+            <div className="pt-4 flex justify-end">
+              <button
+                type="button"
+                onClick={handleSubmitQuiz}
+                disabled={Object.keys(userAnswers).length === 0 || submitting}
+                className={`w-full sm:w-auto px-8 py-3.5 rounded-xl font-bold text-white shadow-lg transition-all active:scale-95 text-base flex items-center justify-center gap-2 ${
+                  Object.keys(userAnswers).length === 0 || submitting
+                    ? "bg-slate-400 dark:bg-slate-700 cursor-not-allowed opacity-60"
+                    : "bg-[var(--ux-accent)] hover:opacity-90"
+                }`}
+              >
+                {submitting ? <Loader2 className="w-5 h-5 animate-spin" /> : <CheckCircle className="w-5 h-5" />}
+                {submitting ? "Đang chấm & đánh giá lại..." : "Nộp bài ôn tập"}
+              </button>
+            </div>
           )}
-        </div>
+        </section>
       </div>
     </div>
   );

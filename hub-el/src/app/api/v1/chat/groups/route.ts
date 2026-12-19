@@ -1,9 +1,9 @@
 import { NextResponse } from "next/server";
-import { authenticateApiRequest } from "@/lib/api-auth";
+import { authenticateActiveApiRequest } from "@/lib/api-auth";
 import { getChatGroupsService, createChatGroupService } from "@/services/chat.service";
 
 export async function GET(req: Request) {
-  const auth = authenticateApiRequest(req);
+  const auth = await authenticateActiveApiRequest(req);
   if (auth.errorResponse) return auth.errorResponse;
 
   const result = await getChatGroupsService(auth.userId);
@@ -13,7 +13,7 @@ export async function GET(req: Request) {
 }
 
 export async function POST(req: Request) {
-  const auth = authenticateApiRequest(req);
+  const auth = await authenticateActiveApiRequest(req);
   if (auth.errorResponse) return auth.errorResponse;
 
   try {

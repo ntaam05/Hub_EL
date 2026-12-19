@@ -1,22 +1,25 @@
 import { NextResponse } from "next/server";
-import { authenticateApiRequest } from "@/lib/api-auth";
-import { getFavoriteVideosAction, checkFavoriteAction } from "@/actions/video/favorite";
-import { toggleFavoriteVideoAction } from "@/actions/user/favorites";
+import { authenticateActiveApiRequest } from "@/lib/api-auth";
+import {
+  checkFavoriteService,
+  getFavoriteVideosService,
+  toggleFavoriteVideoService,
+} from "@/services/video-actions.service";
 
 export async function GET(req: Request) {
   try {
-    const auth = authenticateApiRequest(req);
+    const auth = await authenticateActiveApiRequest(req);
     if (auth.errorResponse) return auth.errorResponse;
 
     const url = new URL(req.url);
     const videoId = url.searchParams.get("videoId");
 
     if (videoId) {
-      const res = await checkFavoriteAction(auth.userId, videoId);
+      const res = await checkFavoriteService(auth.userId, videoId);
       return NextResponse.json({ success: true, data: { isFavorited: res.data ?? false } });
     }
 
-    const res = await getFavoriteVideosAction(auth.userId);
+    const res = await getFavoriteVideosService(auth.userId);
     if (!res.success) {
       return NextResponse.json(
         { success: false, error: res.error || "Không thể lấy danh sách video yêu thích." },
@@ -39,7 +42,7 @@ export async function GET(req: Request) {
 
 export async function POST(req: Request) {
   try {
-    const auth = authenticateApiRequest(req);
+    const auth = await authenticateActiveApiRequest(req);
     if (auth.errorResponse) return auth.errorResponse;
 
     const body = await req.json();
@@ -52,7 +55,7 @@ export async function POST(req: Request) {
       );
     }
 
-    const res = await toggleFavoriteVideoAction({
+    const res = await toggleFavoriteVideoService({
       userId: auth.userId,
       videoId,
       title: title || "Video không tên",

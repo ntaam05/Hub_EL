@@ -68,11 +68,11 @@ class SettingsCubit extends Cubit<SettingsState> {
     );
   }
 
-  Future<bool> sendOtp() async {
+  Future<bool> sendOtp({String? purpose}) async {
     if (state.otpCountdown > 0) return false;
 
     emit(state.copyWith(otpStatus: OtpStatus.sending, errorMessage: null));
-    final result = await sendSecurityOtpUseCase();
+    final result = await sendSecurityOtpUseCase(purpose: purpose);
     return result.fold(
       onSuccess: (_, message) {
         _startOtpCountdown(60);
@@ -369,13 +369,13 @@ class SettingsCubit extends Cubit<SettingsState> {
   // 5. ACCOUNT DELETION & SYSTEM INTERESTS
   // ==========================================
 
-  Future<bool> deleteAccount() async {
+  Future<bool> deleteAccount({String? password, String? otpCode}) async {
     if (deleteAccountUseCase == null) return false;
     emit(state.copyWith(
       deleteAccountStatus: SettingsActionStatus.loading,
       errorMessage: null,
     ));
-    final result = await deleteAccountUseCase!();
+    final result = await deleteAccountUseCase!(password: password, otpCode: otpCode);
     return result.fold(
       onSuccess: (_, msg) {
         emit(state.copyWith(

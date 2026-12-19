@@ -120,7 +120,7 @@ export default function LeaderboardPage() {
   const maxScore = top3[0]?.scoreValue || 1;
 
   return (
-    <div className="h-[calc(100vh-64px)] bg-slate-50 dark:bg-[#020617] font-sans relative flex flex-col pb-6">
+    <div className="h-full bg-slate-50 dark:bg-[#020617] font-sans relative flex flex-col pb-6">
       
       <div className="fixed inset-0 pointer-events-none z-0">
          <div className="absolute top-0 left-1/2 -translate-x-1/2 w-[80vw] h-[400px] bg-blue-600/10 rounded-full blur-[150px]" />
@@ -129,7 +129,10 @@ export default function LeaderboardPage() {
 
       <div className="w-full px-4 sm:px-6 lg:px-10 xl:px-16 mx-auto relative z-10 pt-8 sm:pt-12 flex flex-col flex-1 h-full">
         
-        <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-6 mb-8 border-b border-slate-200 dark:border-slate-800/60 pb-6 shrink-0">
+        <div
+          className="ux-reveal flex flex-col lg:flex-row lg:items-center justify-between gap-6 mb-8 border-b border-slate-200 dark:border-slate-800/60 pb-6 shrink-0"
+          style={{ "--stagger": "0ms" } as React.CSSProperties}
+        >
           <div className="flex items-center gap-4">
             <Trophy className="text-yellow-500 w-10 h-10 shrink-0" />
             <div>
@@ -161,7 +164,10 @@ export default function LeaderboardPage() {
           </div>
         </div>
 
-        <div className="flex flex-wrap items-center gap-3 pb-4 mb-6 shrink-0">
+        <div
+          className="ux-reveal flex flex-wrap items-center gap-3 pb-4 mb-6 shrink-0"
+          style={{ "--stagger": "70ms" } as React.CSSProperties}
+        >
           {CATEGORIES.map(cat => {
             const isActive = activeCategory === cat.id;
             const Icon = cat.icon;
@@ -224,11 +230,12 @@ export default function LeaderboardPage() {
           </div>
 
           <div className="w-full lg:w-[55%] xl:w-[55%] h-full overflow-y-auto no-scrollbar space-y-2 pb-10 px-5 -mx-2 pt-3 -mt-2">
-            {!isLoading && restOfBoard.map((u) => (
+            {!isLoading && restOfBoard.map((u, idx) => (
               <div 
-                key={u.id} 
+                key={u.id}
+                style={{ "--stagger": `${Math.min(idx, 12) * 45}ms` } as React.CSSProperties}
                 className={cn(
-                  "flex items-center gap-3 sm:gap-4 p-3 sm:p-5 rounded-2xl transition-all duration-300",
+                  "ux-item-reveal flex items-center gap-3 sm:gap-4 p-3 sm:p-5 rounded-2xl transition-all duration-300",
                   u.id === user?.id 
                     ? "bg-blue-50 dark:bg-blue-900/20 border border-blue-200 dark:border-blue-500/50 shadow-[0_0_20px_rgba(59,130,246,0.15)] transform scale-[1.02] z-10 relative" 
                     : "bg-white/60 dark:bg-[#0f172a]/60 hover:bg-slate-50 dark:hover:bg-[#0f172a] border border-slate-200 dark:border-slate-800/50 hover:border-slate-300 dark:hover:border-slate-700 shadow-sm"

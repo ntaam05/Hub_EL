@@ -65,6 +65,8 @@ export function correctRate(state: Pick<TopicMasteryState, "attemptsCount" | "co
 
 export function classifyMastery(state: TopicMasteryState): MasteryStatus {
   const c = ADAPTIVE_CONFIG;
+  if (state.attemptsCount <= 0) return MASTERY_STATUS.NEW;
+  if (state.masteryScore < c.weakScore) return MASTERY_STATUS.WEAK;
   if (state.attemptsCount < c.minAttemptsForStatus) return MASTERY_STATUS.NEW;
   if (state.consecutiveWrong >= c.weakConsecutiveWrong) return MASTERY_STATUS.WEAK;
   if (
@@ -74,14 +76,13 @@ export function classifyMastery(state: TopicMasteryState): MasteryStatus {
   ) {
     return MASTERY_STATUS.MASTERED;
   }
-  if (state.masteryScore < c.weakScore) return MASTERY_STATUS.WEAK;
   return MASTERY_STATUS.LEARNING;
 }
 
 export function applyAnswer(state: TopicMasteryState, answer: AnswerInput): TopicMasteryState {
-  const target = answer.isCorrect ? ADAPTIVE_CONFIG.maxScore : ADAPTIVE_CONFIG.minScore;
-  const step = ADAPTIVE_CONFIG.learningRate * difficultyWeight(answer.difficulty);
-  const nextScore = clampScore(state.masteryScore + step * (target - state.masteryScore));
+  const nextAttempts = state.attemptsCount + 1;
+  const nextCorrect = state.correctCount + (answer.isCorrect ? 1 : 0);
+  const nextScore = clampScore((nextCorrect / nextAttempts) * 100);
   const isNewSession = answer.sessionId !== state.lastSessionId;
 
   const lastPracticedAt =
@@ -89,8 +90,8 @@ export function applyAnswer(state: TopicMasteryState, answer: AnswerInput): Topi
 
   return {
     masteryScore: round2(nextScore),
-    attemptsCount: state.attemptsCount + 1,
-    correctCount: state.correctCount + (answer.isCorrect ? 1 : 0),
+    attemptsCount: nextAttempts,
+    correctCount: nextCorrect,
     sessionsCount: state.sessionsCount + (isNewSession ? 1 : 0),
     consecutiveWrong: answer.isCorrect ? 0 : state.consecutiveWrong + 1,
     lastSessionId: answer.sessionId,
@@ -101,7 +102,23 @@ export function applyAnswer(state: TopicMasteryState, answer: AnswerInput): Topi
 export function applySession(state: TopicMasteryState | null, answers: AnswerInput[]): SessionResult {
   const start = state ?? createInitialState();
   const sorted = [...answers].sort((a, b) => a.answeredAt.getTime() - b.answeredAt.getTime());
-  const end = sorted.reduce(applyAnswer, start);
+  if (sorted.length === 0) {
+    return {
+      scoreBefore: start.masteryScore,
+      scoreAfter: start.masteryScore,
+      statusBefore: classifyMastery(start),
+      statusAfter: classifyMastery(start),
+      state: start,
+    };
+  }
+  const endCumulative = sorted.reduce(applyAnswer, start);
+  // Đánh giá lại điểm thành thạo (%) trực tiếp theo kết quả của phiên vừa làm
+  const sessionCorrect = sorted.filter((a) => a.isCorrect).length;
+  const sessionScore = round2(clampScore((sessionCorrect / sorted.length) * 100));
+  const end: TopicMasteryState = {
+    ...endCumulative,
+    masteryScore: sessionScore,
+  };
   return {
     scoreBefore: start.masteryScore,
     scoreAfter: end.masteryScore,

@@ -1,18 +1,23 @@
 import 'package:flutter/material.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
+import '../../../../core/network/api_result.dart';
+import '../../../../core/network/dio_client_provider.dart';
 import '../../../../core/theme/app_colors.dart';
 import '../../../../core/theme/app_spacing.dart';
 import '../../../../core/theme/app_text_styles.dart';
+import '../../../settings/data/datasources/settings_remote_data_source.dart';
 import '../../domain/entities/user_profile_entity.dart';
 
 class EditProfileDialog extends StatefulWidget {
   final UserProfileEntity profile;
   final Future<bool> Function(UpdateProfileRequest request) onSave;
+  final Future<ApiResult<List<String>>> Function()? loadInterestTags;
 
   const EditProfileDialog({
     super.key,
     required this.profile,
     required this.onSave,
+    this.loadInterestTags,
   });
 
   @override
@@ -32,9 +37,12 @@ class _EditProfileDialogState extends State<EditProfileDialog> {
   bool _isSaving = false;
   String? _errorMessage;
   String _interestSearchQuery = '';
+  List<String> _availableInterests = const [];
+  bool _isLoadingInterests = true;
+  String? _interestsError;
 
-  /// 37 Chủ đề chuẩn từ CSDL và Web Hub-EL
-  static const List<String> availableInterests = [
+  /// Danh sách sở thích dự phòng khi API GET /api/v1/settings/interests lỗi hoặc rỗng
+  static const List<String> _fallbackInterests = [
     'API Development',
     'Backend Development',
     'Blockchain',
@@ -94,6 +102,59 @@ class _EditProfileDialogState extends State<EditProfileDialog> {
           _socialLinkControllers.add(TextEditingController(text: url));
         }
       }
+    }
+
+    _fetchInterestTags();
+  }
+
+  Future<void> _fetchInterestTags() async {
+    setState(() {
+      _isLoadingInterests = true;
+      _interestsError = null;
+    });
+
+    try {
+      final result = widget.loadInterestTags != null
+          ? await widget.loadInterestTags!()
+          : await SettingsRemoteDataSourceImpl(dioClient: resolveDioClient(context)).getInterestTags();
+
+      if (!mounted) return;
+
+      result.fold(
+        onSuccess: (tags, _) {
+          final cleaned = tags
+              .map((t) => t.trim())
+              .where((t) => t.isNotEmpty)
+              .toSet();
+          if (cleaned.isNotEmpty) {
+            setState(() {
+              _availableInterests = {...cleaned, ...widget.profile.interests}.toList();
+              _isLoadingInterests = false;
+              _interestsError = null;
+            });
+          } else {
+            setState(() {
+              _availableInterests = {..._fallbackInterests, ...widget.profile.interests}.toList();
+              _isLoadingInterests = false;
+              _interestsError = 'Không có dữ liệu sở thích từ máy chủ, đang dùng danh sách mặc định.';
+            });
+          }
+        },
+        onFailure: (failure) {
+          setState(() {
+            _availableInterests = {..._fallbackInterests, ...widget.profile.interests}.toList();
+            _isLoadingInterests = false;
+            _interestsError = '${failure.message} Đang dùng danh sách mặc định.';
+          });
+        },
+      );
+    } catch (_) {
+      if (!mounted) return;
+      setState(() {
+        _availableInterests = {..._fallbackInterests, ...widget.profile.interests}.toList();
+        _isLoadingInterests = false;
+        _interestsError = 'Không thể tải danh mục sở thích, đang dùng danh sách mặc định.';
+      });
     }
   }
 
@@ -175,7 +236,7 @@ class _EditProfileDialogState extends State<EditProfileDialog> {
 
   @override
   Widget build(BuildContext context) {
-    final filteredInterests = availableInterests.where((i) {
+    final filteredInterests = _availableInterests.where((i) {
       if (_interestSearchQuery.isEmpty) return true;
       return i.toLowerCase().contains(_interestSearchQuery.toLowerCase());
     }).toList();
@@ -332,11 +393,13 @@ class _EditProfileDialogState extends State<EditProfileDialog> {
                           }),
                         AppSpacing.gapV12,
 
-                        // SỞ THÍCH (INTERESTS) - ĐỦ 37 TỪ KHÓA
+                        // SỞ THÍCH (INTERESTS)
                         Row(
                           mainAxisAlignment: MainAxisAlignment.spaceBetween,
                           children: [
-                            _buildLabel('Chủ đề học tập & Sở thích (${_selectedInterests.length})'),
+                            Expanded(
+                              child: _buildLabel('Chủ đề học tập & Sở thích (${_selectedInterests.length})'),
+                            ),
                             if (_selectedInterests.isNotEmpty)
                               TextButton(
                                 onPressed: () => setState(() => _selectedInterests.clear()),
@@ -354,7 +417,7 @@ class _EditProfileDialogState extends State<EditProfileDialog> {
                             controller: _interestSearchController,
                             onChanged: (val) => setState(() => _interestSearchQuery = val.trim()),
                             style: const TextStyle(color: Colors.white, fontSize: 13),
-                            decoration: _buildInputDecoration('Tìm nhanh sở thích trong 37 chủ đề...').copyWith(
+                            decoration: _buildInputDecoration('Tìm nhanh chủ đề sở thích...').copyWith(
                               prefixIcon: const Icon(LucideIcons.search, size: 16, color: Colors.white54),
                               suffixIcon: _interestSearchQuery.isNotEmpty
                                   ? IconButton(
@@ -369,7 +432,64 @@ class _EditProfileDialogState extends State<EditProfileDialog> {
                             ),
                           ),
                         ),
-                        Wrap(
+                        if (_interestsError != null) ...[
+                          Container(
+                            margin: const EdgeInsets.only(bottom: 10),
+                            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+                            decoration: BoxDecoration(
+                              color: Colors.amber.withValues(alpha: 0.12),
+                              borderRadius: BorderRadius.circular(8),
+                              border: Border.all(color: Colors.amber.withValues(alpha: 0.35)),
+                            ),
+                            child: Row(
+                              children: [
+                                const Icon(LucideIcons.alertTriangle, size: 14, color: Colors.amber),
+                                AppSpacing.gapH8,
+                                Expanded(
+                                  child: Text(
+                                    _interestsError!,
+                                    style: const TextStyle(color: Colors.amber, fontSize: 11),
+                                  ),
+                                ),
+                                TextButton(
+                                  onPressed: _isLoadingInterests ? null : _fetchInterestTags,
+                                  style: TextButton.styleFrom(
+                                    padding: const EdgeInsets.symmetric(horizontal: 8),
+                                    minimumSize: const Size(0, 28),
+                                  ),
+                                  child: const Text(
+                                    'Thử lại',
+                                    style: TextStyle(fontSize: 11, fontWeight: FontWeight.bold),
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ),
+                        ],
+                        if (_isLoadingInterests)
+                          const Padding(
+                            padding: EdgeInsets.symmetric(vertical: 16),
+                            child: Row(
+                              mainAxisAlignment: MainAxisAlignment.center,
+                              children: [
+                                SizedBox(
+                                  width: 16,
+                                  height: 16,
+                                  child: CircularProgressIndicator(
+                                    strokeWidth: 2,
+                                    color: AppColors.primaryLight,
+                                  ),
+                                ),
+                                AppSpacing.gapH8,
+                                Text(
+                                  'Đang tải danh mục sở thích...',
+                                  style: TextStyle(color: Colors.white60, fontSize: 12),
+                                ),
+                              ],
+                            ),
+                          )
+                        else
+                          Wrap(
                           spacing: 8,
                           runSpacing: 8,
                           children: filteredInterests.map((interest) {

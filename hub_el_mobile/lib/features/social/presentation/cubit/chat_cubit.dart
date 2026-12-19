@@ -34,7 +34,7 @@ class ChatCubit extends Cubit<ChatState> {
     emit(state.copyWith(isLoading: true, clearError: true));
 
     // Kết nối Socket.IO
-    socketService.connect(currentUserId);
+    await socketService.connect(currentUserId);
     if (isGroup) {
       final grpId = int.tryParse(partnerId);
       if (grpId != null) socketService.joinGroup(grpId);
@@ -84,8 +84,14 @@ class ChatCubit extends Cubit<ChatState> {
 
       if (!isRelevant) return;
 
-      // Tránh trùng lặp tin nhắn (Deduplication)
-      if (state.messages.any((m) => m.id == newMsg.id && newMsg.id != 0)) {
+      // Cập nhật tại chỗ nếu tin nhắn đã tồn tại (vd: mở hộp quà), tránh trùng lặp
+      final existingIndex = newMsg.id != 0
+          ? state.messages.indexWhere((m) => m.id == newMsg.id)
+          : -1;
+      if (existingIndex != -1) {
+        final updatedList = List<ChatMessageEntity>.from(state.messages);
+        updatedList[existingIndex] = newMsg;
+        emit(state.copyWith(messages: updatedList));
         return;
       }
 
@@ -253,6 +259,12 @@ class ChatCubit extends Cubit<ChatState> {
 
   void clearNotifications() {
     emit(state.copyWith(clearError: true, clearSuccess: true));
+  }
+
+  @override
+  Future<void> close() {
+    socketService.offReceiveMessage();
+    return super.close();
   }
 }
 

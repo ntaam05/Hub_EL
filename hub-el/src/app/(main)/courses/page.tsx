@@ -181,7 +181,7 @@ export default function CoursesPage() {
 
   useEffect(() => {
     if (session?.user?.id) {
-      getCoursesDataAction(session.user.id).then((res) => {
+      getCoursesDataAction().then((res) => {
         if (res.success) setData(res.data);
         setLoading(false);
       });
@@ -192,8 +192,28 @@ export default function CoursesPage() {
 
   if (loading) {
     return (
-      <div className="dash-bg-gradient flex justify-center items-center min-h-[70vh]">
-        <Loader2 className="w-8 h-8 animate-spin text-[var(--ux-accent)]" />
+      <div className="ux dash-bg-gradient relative min-h-screen w-full overflow-x-hidden">
+        <div className="relative z-10 w-full px-4 sm:px-6 pb-24 md:pb-8 pt-5 space-y-5">
+          <div className="dash-hero-card rounded-2xl p-5 sm:p-6 flex flex-col lg:flex-row justify-between gap-5">
+            <div className="flex items-start gap-3.5">
+              <div className="w-11 h-11 rounded-xl ux-skeleton shrink-0" />
+              <div className="space-y-2">
+                <div className="h-6 w-48 rounded-md ux-skeleton" />
+                <div className="h-4 w-80 max-w-full rounded-md ux-skeleton" />
+              </div>
+            </div>
+            <div className="h-14 w-64 rounded-xl ux-skeleton" />
+          </div>
+          <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 2xl:grid-cols-5 gap-4">
+            {[0, 1, 2, 3, 4].map((i) => (
+              <div key={i} className="dash-card rounded-2xl p-3 space-y-3">
+                <div className="w-full aspect-video rounded-xl ux-skeleton" />
+                <div className="h-4 w-4/5 rounded ux-skeleton" />
+                <div className="h-3 w-1/2 rounded ux-skeleton" />
+              </div>
+            ))}
+          </div>
+        </div>
       </div>
     );
   }
@@ -222,7 +242,7 @@ export default function CoursesPage() {
   });
 
   return (
-    <div className="ux dash-bg-gradient relative min-h-screen w-full overflow-x-hidden">
+    <div className="ux dash-bg-gradient relative min-h-full w-full overflow-x-hidden">
       {/* Hiệu ứng sao băng chạy nền */}
       <div className="dash-meteors" aria-hidden="true">
         {METEORS.map((m, idx) => (
@@ -243,9 +263,12 @@ export default function CoursesPage() {
       </div>
 
       {/* Khung dữ liệu tràn đều 2 bên màn hình */}
-      <div className="relative z-10 w-full px-4 sm:px-6 pb-24 md:pb-8 pt-5 space-y-5 dash-enter">
+      <div className="relative z-10 w-full px-4 sm:px-6 pb-24 md:pb-8 pt-5 space-y-5">
         {/* HERO TỔNG QUAN KHÓA HỌC */}
-        <section className="dash-hero-card rounded-2xl p-5 sm:p-6 flex flex-col lg:flex-row lg:items-center justify-between gap-5">
+        <section
+          className="dash-hero-card ux-reveal rounded-2xl p-5 sm:p-6 flex flex-col lg:flex-row lg:items-center justify-between gap-5"
+          style={{ "--stagger": "0ms" } as React.CSSProperties}
+        >
           <div className="flex items-start gap-3.5 min-w-0">
             <div className="w-11 h-11 rounded-xl bg-[var(--ux-accent-soft)] text-[var(--ux-accent)] flex items-center justify-center shrink-0">
               <GraduationCap className="w-5 h-5" strokeWidth={1.75} />
@@ -299,7 +322,10 @@ export default function CoursesPage() {
         </section>
 
         {/* THANH TIÊU ĐỀ + BỘ LỌC */}
-        <div className="flex flex-wrap items-center justify-between gap-3">
+        <div
+          className="flex flex-wrap items-center justify-between gap-3 ux-reveal"
+          style={{ "--stagger": "70ms" } as React.CSSProperties}
+        >
           <h2 className="text-sm font-semibold text-[var(--ux-ink)] flex items-center gap-2">
             <ListVideo
               className="w-4 h-4 text-[var(--ux-accent)]"
@@ -361,12 +387,21 @@ export default function CoursesPage() {
           </div>
         ) : (
           <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 2xl:grid-cols-5 gap-4">
-            {filteredPlaylists.map((playlist: any) => (
-              <SpotlightCourseCard
+            {filteredPlaylists.map((playlist: any, idx: number) => (
+              <div
                 key={playlist.id}
-                playlist={playlist}
-                onClick={() => router.push(`/playlist/${playlist.playlistId}`)}
-              />
+                className="ux-item-reveal"
+                style={
+                  {
+                    "--stagger": `${Math.min(idx, 10) * 55}ms`,
+                  } as React.CSSProperties
+                }
+              >
+                <SpotlightCourseCard
+                  playlist={playlist}
+                  onClick={() => router.push(`/playlist/${playlist.playlistId}`)}
+                />
+              </div>
             ))}
           </div>
         )}

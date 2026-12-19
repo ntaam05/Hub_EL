@@ -1,4 +1,5 @@
 import 'package:dio/dio.dart';
+import 'package:flutter/foundation.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:hub_el_mobile/core/constants/app_environment.dart';
@@ -88,6 +89,132 @@ void main() {
       await interceptor.onRequest(options, handler);
 
       expect(options.headers.containsKey('Authorization'), isFalse);
+    });
+  });
+
+  group('AppConfig Environment & Android USB ADB Reverse Tests', () {
+    setUp(() {
+      AppConfig.setEnvironment(
+        AppEnvironment.development,
+        customBaseUrl: null,
+        androidDevTarget: AndroidDevTarget.emulator,
+      );
+    });
+
+    tearDown(() {
+      AppConfig.setEnvironment(
+        AppEnvironment.development,
+        customBaseUrl: null,
+        androidDevTarget: AndroidDevTarget.emulator,
+      );
+    });
+
+    test('6. Android Emulator giữ nguyên mặc định http://10.0.2.2:3000', () {
+      final url = AppConfig.resolveBaseUrl(
+        environment: AppEnvironment.development,
+        isWeb: false,
+        platform: TargetPlatform.android,
+        androidDevTarget: AndroidDevTarget.emulator,
+      );
+      expect(url, equals('http://10.0.2.2:3000'));
+    });
+
+    test('7. Android vật lý qua USB ADB Reverse dùng http://127.0.0.1:3000', () {
+      expect(
+        AppConfig.resolveAndroidDevTarget(useAdbReverse: true),
+        equals(AndroidDevTarget.physicalUsb),
+      );
+      expect(
+        AppConfig.resolveAndroidDevTarget(targetOverride: 'usb'),
+        equals(AndroidDevTarget.physicalUsb),
+      );
+      expect(
+        AppConfig.resolveAndroidDevTarget(targetOverride: 'physical'),
+        equals(AndroidDevTarget.physicalUsb),
+      );
+      expect(
+        AppConfig.resolveAndroidDevTarget(targetOverride: 'adb_reverse'),
+        equals(AndroidDevTarget.physicalUsb),
+      );
+      expect(
+        AppConfig.resolveAndroidDevTarget(targetOverride: ''),
+        equals(AndroidDevTarget.emulator),
+      );
+
+      final url = AppConfig.resolveBaseUrl(
+        environment: AppEnvironment.development,
+        isWeb: false,
+        platform: TargetPlatform.android,
+        androidDevTarget: AndroidDevTarget.physicalUsb,
+      );
+      expect(url, equals('http://127.0.0.1:3000'));
+    });
+
+    test('8. API_BASE_URL và customBaseUrl ưu tiên cao nhất và bỏ dấu / cuối', () {
+      final overrideUrl = AppConfig.resolveBaseUrl(
+        environment: AppEnvironment.development,
+        isWeb: false,
+        platform: TargetPlatform.android,
+        androidDevTarget: AndroidDevTarget.emulator,
+        apiBaseUrlOverride: 'http://127.0.0.1:3000/',
+      );
+      expect(overrideUrl, equals('http://127.0.0.1:3000'));
+
+      final customUrl = AppConfig.resolveBaseUrl(
+        environment: AppEnvironment.production,
+        isWeb: false,
+        platform: TargetPlatform.android,
+        customBaseUrl: 'http://192.168.1.50:3000///',
+        apiBaseUrlOverride: 'http://127.0.0.1:3000',
+      );
+      expect(customUrl, equals('http://192.168.1.50:3000'));
+    });
+
+    test('9. Non-Android dev và Staging/Production phân giải đúng URL', () {
+      expect(
+        AppConfig.resolveBaseUrl(
+          environment: AppEnvironment.development,
+          isWeb: false,
+          platform: TargetPlatform.iOS,
+        ),
+        equals('http://localhost:3000'),
+      );
+      expect(
+        AppConfig.resolveBaseUrl(
+          environment: AppEnvironment.development,
+          isWeb: true,
+          platform: TargetPlatform.android,
+        ),
+        equals('http://localhost:3000'),
+      );
+      expect(
+        AppConfig.resolveBaseUrl(
+          environment: AppEnvironment.staging,
+          isWeb: false,
+          platform: TargetPlatform.android,
+        ),
+        equals('https://staging-api.hub-el.com'),
+      );
+      expect(
+        AppConfig.resolveBaseUrl(
+          environment: AppEnvironment.production,
+          isWeb: false,
+          platform: TargetPlatform.android,
+        ),
+        equals('https://api.hub-el.com'),
+      );
+    });
+
+    test('10. setEnvironment cập nhật androidDevTarget và đồng bộ webSocketUrl', () {
+      AppConfig.setEnvironment(
+        AppEnvironment.development,
+        androidDevTarget: AndroidDevTarget.physicalUsb,
+      );
+      expect(AppConfig.androidDevTarget, equals(AndroidDevTarget.physicalUsb));
+      if (!kIsWeb && defaultTargetPlatform == TargetPlatform.android) {
+        expect(AppConfig.baseUrl, equals('http://127.0.0.1:3000'));
+      }
+      expect(AppConfig.webSocketUrl, equals(AppConfig.baseUrl));
     });
   });
 }

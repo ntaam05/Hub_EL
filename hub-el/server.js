@@ -1,34 +1,321 @@
+import fs from "fs";
+import path from "path";
+import { fileURLToPath } from "url";
 import dotenv from "dotenv";
-dotenv.config({ path: ".env" });
-dotenv.config({ path: ".env.local" });
+
+const __filename = fileURLToPath(import.meta.url);
+const __dirname = path.dirname(__filename);
+const projectDir = fs.realpathSync.native(__dirname);
+
+// Chuẩn hóa cwd về đường dẫn thực (khớp chữ hoa/thường ổ đĩa trên Windows) trước khi nạp env và khởi tạo Turbopack
+if (process.cwd() !== projectDir) {
+  process.chdir(projectDir);
+}
+
+dotenv.config({ path: path.join(projectDir, ".env") });
+dotenv.config({ path: path.join(projectDir, ".env.local") });
 
 import { createServer } from "http";
+import crypto from "crypto";
+import net from "net";
+import tls from "tls";
 import next from "next";
 import { Server } from "socket.io";
 import jwt from "jsonwebtoken";
 import { getToken } from "next-auth/jwt";
 import { PrismaClient } from "@prisma/client";
+import { createPronunciadaSidecarManager } from "./scripts/pronunciada-sidecar/sidecar-manager.mjs";
 
 const dev = process.env.NODE_ENV !== "production";
-const hostname = "localhost";
+const hostname = process.env.HOSTNAME || (dev ? "localhost" : "0.0.0.0");
 const port = parseInt(process.env.PORT || "3000", 10);
-const getJwtSecret = () => process.env.AUTH_SECRET || process.env.NEXTAUTH_SECRET || "hub-el-secret-key-mobile-jwt-2026";
+
+function normalizeOrigin(rawUrl) {
+  if (!rawUrl || typeof rawUrl !== "string") return null;
+  try {
+    return new URL(rawUrl.trim()).origin;
+  } catch {
+    return null;
+  }
+}
+
+function buildAllowedCorsOrigins() {
+  const allowed = new Set();
+  const explicitCors = (process.env.CORS_ORIGINS || "")
+    .split(",")
+    .map((item) => normalizeOrigin(item))
+    .filter(Boolean);
+
+  for (const origin of explicitCors) {
+    allowed.add(origin);
+  }
+
+  const appUrls = [
+    process.env.APP_URL,
+    process.env.NEXT_PUBLIC_APP_URL,
+    process.env.AUTH_URL,
+    process.env.NEXTAUTH_URL,
+  ]
+    .map((item) => normalizeOrigin(item))
+    .filter(Boolean);
+
+  for (const origin of appUrls) {
+    const isLocalOrigin =
+      origin.includes("://localhost") || origin.includes("://127.0.0.1");
+    if (dev || !isLocalOrigin) {
+      allowed.add(origin);
+    }
+  }
+
+  if (dev && explicitCors.length === 0) {
+    allowed.add(`http://localhost:${port}`);
+    allowed.add(`http://127.0.0.1:${port}`);
+    allowed.add("http://localhost:3000");
+    allowed.add("http://127.0.0.1:3000");
+  }
+
+  return allowed;
+}
+
+const allowedCorsOrigins = buildAllowedCorsOrigins();
+if (!dev && allowedCorsOrigins.size === 0) {
+  console.warn(
+    "⚠️ [Socket.IO CORS] Không có origin hợp lệ nào trong CORS_ORIGINS / APP_URL / AUTH_URL; mọi browser cross-origin sẽ bị từ chối."
+  );
+}
+const DEV_FALLBACK_SECRET = "hub-el-secret-key-mobile-jwt-2026";
+const getJwtSecret = () => {
+  const secret = process.env.AUTH_SECRET || process.env.NEXTAUTH_SECRET;
+  if (secret && secret.trim().length > 0) {
+    return secret;
+  }
+  if (process.env.NODE_ENV === "production") {
+    throw new Error("AUTH_SECRET or NEXTAUTH_SECRET is required in production");
+  }
+  return DEV_FALLBACK_SECRET;
+};
+
+// Fail-fast at startup in production when secret is missing
+getJwtSecret();
 
 const prisma = new PrismaClient();
 
-// Khởi tạo Next.js App
-const app = next({ dev, hostname, port });
+async function verifyActiveSocketUser(userId) {
+  const user = await prisma.user.findUnique({
+    where: { id: userId },
+    select: { id: true, isActive: true, role: true },
+  });
+  if (!user) {
+    return { ok: false, code: "UNAUTHORIZED", message: "Tài khoản không tồn tại hoặc phiên đã hết hạn" };
+  }
+  const isBanned = typeof user.role === "string" && user.role.trim().toLowerCase() === "banned";
+  if (user.isActive !== true || isBanned) {
+    return { ok: false, code: "USER_BANNED", message: "Tài khoản của bạn đã bị khóa hoặc vô hiệu hóa" };
+  }
+  return { ok: true };
+}
+
+function buildSocketRedisKey(...segments) {
+  const prefix = (process.env.REDIS_KEY_PREFIX || "hubel").trim() || "hubel";
+  const rawEnv = (process.env.NODE_ENV || "development").toLowerCase();
+  const envSeg = rawEnv === "production" ? "prod" : rawEnv === "test" ? "test" : "dev";
+  return [prefix, envSeg, ...segments].join(":");
+}
+
+async function socketRedisGet(key) {
+  const upstashUrl = process.env.UPSTASH_REDIS_REST_URL?.trim();
+  const upstashToken = process.env.UPSTASH_REDIS_REST_TOKEN?.trim();
+  const redisUrl = process.env.REDIS_URL?.trim();
+  const timeoutMs = Number(process.env.REDIS_TIMEOUT_MS || "2500") || 2500;
+
+  if (redisUrl) {
+    const parsed = new URL(redisUrl);
+    const isTls = parsed.protocol === "rediss:";
+    const host = parsed.hostname || "127.0.0.1";
+    const port = parseInt(parsed.port || "6379", 10);
+    const username = decodeURIComponent(parsed.username || "");
+    const password = decodeURIComponent(parsed.password || "");
+    const dbPath = parsed.pathname.replace(/^\//, "").trim();
+
+    const encodeCmd = (args) => {
+      const chunks = [`*${args.length}\r\n`];
+      for (const arg of args) {
+        const str = String(arg);
+        chunks.push(`$${Buffer.byteLength(str, "utf8")}\r\n${str}\r\n`);
+      }
+      return chunks.join("");
+    };
+
+    const runCmd = (sock, args) =>
+      new Promise((resolve, reject) => {
+        let buf = Buffer.alloc(0);
+        const cleanup = () => {
+          sock.removeListener("data", onData);
+          sock.removeListener("error", onErr);
+          clearTimeout(timer);
+        };
+        const timer = setTimeout(() => {
+          cleanup();
+          reject(new Error("REDIS_TIMEOUT"));
+        }, timeoutMs);
+        const onErr = (err) => {
+          cleanup();
+          reject(err);
+        };
+        const onData = (chunk) => {
+          buf = Buffer.concat([buf, chunk]);
+          const str = buf.toString("utf8");
+          if (str.startsWith("+") && str.includes("\r\n")) {
+            cleanup();
+            return resolve(str.slice(1, str.indexOf("\r\n")));
+          }
+          if (str.startsWith("-") && str.includes("\r\n")) {
+            cleanup();
+            return reject(new Error(str.slice(1, str.indexOf("\r\n"))));
+          }
+          if (str.startsWith("$-1\r\n")) {
+            cleanup();
+            return resolve(null);
+          }
+          if (str.startsWith("$") && str.includes("\r\n")) {
+            const firstNl = str.indexOf("\r\n");
+            const len = parseInt(str.slice(1, firstNl), 10);
+            const payloadBuf = buf.subarray(firstNl + 2);
+            if (payloadBuf.length >= len + 2) {
+              cleanup();
+              return resolve(payloadBuf.subarray(0, len).toString("utf8"));
+            }
+          }
+        };
+        sock.on("data", onData);
+        sock.once("error", onErr);
+        sock.write(encodeCmd(args));
+      });
+
+    const sock = await new Promise((resolve, reject) => {
+      const timer = setTimeout(() => reject(new Error("REDIS_CONNECT_TIMEOUT")), timeoutMs);
+      const onConnect = () => {
+        clearTimeout(timer);
+        resolve(s);
+      };
+      const s = isTls
+        ? tls.connect({ host, port, servername: host }, onConnect)
+        : net.connect({ host, port }, onConnect);
+      s.once("error", (err) => {
+        clearTimeout(timer);
+        reject(err);
+      });
+    });
+
+    try {
+      if (password) {
+        await runCmd(sock, username ? ["AUTH", username, password] : ["AUTH", password]);
+      }
+      if (dbPath && /^\d+$/.test(dbPath) && dbPath !== "0") {
+        await runCmd(sock, ["SELECT", dbPath]);
+      }
+      return await runCmd(sock, ["GET", key]);
+    } finally {
+      sock.destroy();
+    }
+  }
+
+  if (upstashUrl && upstashToken) {
+    const res = await fetch(upstashUrl.replace(/\/+$/, ""), {
+      method: "POST",
+      headers: {
+        Authorization: `Bearer ${upstashToken}`,
+        "Content-Type": "application/json",
+      },
+      body: JSON.stringify(["GET", key]),
+      signal: AbortSignal.timeout(timeoutMs),
+    });
+    if (!res.ok) throw new Error(`UPSTASH_HTTP_${res.status}`);
+    const data = await res.json();
+    return data?.result ?? null;
+  }
+
+  throw new Error("REDIS_UNCONFIGURED");
+}
+
+async function checkSocketJwtRevocation(token, decoded) {
+  try {
+    const tokenKey =
+      typeof decoded?.jti === "string" && decoded.jti.trim()
+        ? buildSocketRedisKey("revoked", "jti", decoded.jti.trim())
+        : token
+        ? buildSocketRedisKey(
+            "revoked",
+            "tok",
+            crypto.createHash("sha256").update(token).digest("hex")
+          )
+        : null;
+    const userKey = buildSocketRedisKey("revoked", "user", String(decoded.id).trim());
+
+    const [tokenVal, userRevokedAtRaw] = await Promise.all([
+      tokenKey ? socketRedisGet(tokenKey) : Promise.resolve(null),
+      socketRedisGet(userKey),
+    ]);
+
+    if (tokenVal !== null) {
+      return { ok: false, code: "TOKEN_REVOKED", message: "Phiên đăng nhập đã bị thu hồi" };
+    }
+    if (userRevokedAtRaw !== null) {
+      const revokedAtMs = Number(userRevokedAtRaw);
+      const tokenIatMs = typeof decoded?.iat === "number" ? decoded.iat * 1000 : 0;
+      if (Number.isFinite(revokedAtMs) && tokenIatMs <= revokedAtMs) {
+        return { ok: false, code: "SESSION_REVOKED", message: "Phiên đăng nhập đã bị thu hồi sau thay đổi bảo mật" };
+      }
+    }
+    return { ok: true };
+  } catch {
+    if (
+      process.env.NODE_ENV !== "production" &&
+      process.env.ALLOW_INSECURE_LOCAL_NO_REDIS === "true"
+    ) {
+      return { ok: true };
+    }
+    return {
+      ok: false,
+      code: "AUTH_SERVICE_UNAVAILABLE",
+      message: "Dịch vụ xác thực phân tán tạm thời không khả dụng",
+    };
+  }
+}
+
+// Khởi tạo Sidecar Manager & Next.js App
+const pronunciadaSidecar = createPronunciadaSidecarManager({ projectDir, dev });
+const app = next({ dev, hostname, port, dir: projectDir });
 const handler = app.getRequestHandler();
 
-app.prepare().then(() => {
+async function bootstrap() {
+  try {
+    await pronunciadaSidecar.start();
+  } catch (err) {
+    console.error(
+      `[Pronunciada] Startup failed: ${err instanceof Error ? err.message : String(err)}`
+    );
+  }
+
+  await app.prepare();
   // Tạo HTTP Server bọc Next.js (tăng maxHeaderSize tránh lỗi HTTP 431 khi cookie session chứa dữ liệu lớn)
   const httpServer = createServer({ maxHeaderSize: 131072 }, handler);
 
   // Khởi tạo Socket.io dùng chung cổng với Next.js
   const io = new Server(httpServer, {
     cors: {
-      origin: "*",
+      origin: (origin, callback) => {
+        // Native Mobile clients (Flutter socket_io_client) không gửi header Origin
+        if (!origin) {
+          return callback(null, true);
+        }
+        if (allowedCorsOrigins.has(origin)) {
+          return callback(null, true);
+        }
+        return callback(new Error("CORS_ORIGIN_NOT_ALLOWED"), false);
+      },
       methods: ["GET", "POST"],
+      credentials: true,
     },
   });
 
@@ -52,12 +339,26 @@ app.prepare().then(() => {
 
         try {
           const decoded = jwt.verify(token, secret);
-          if (decoded && decoded.id) {
+          if (
+            decoded &&
+            typeof decoded === "object" &&
+            decoded.type === "access" &&
+            typeof decoded.id === "string" &&
+            decoded.id.trim().length > 0
+          ) {
+            const revocationCheck = await checkSocketJwtRevocation(token, decoded);
+            if (!revocationCheck.ok) {
+              return nextMiddleware(new Error(`${revocationCheck.code}: ${revocationCheck.message}`));
+            }
+            const activeCheck = await verifyActiveSocketUser(decoded.id);
+            if (!activeCheck.ok) {
+              return nextMiddleware(new Error(`${activeCheck.code}: ${activeCheck.message}`));
+            }
             socket.authenticatedUserId = decoded.id;
             socket.userPayload = decoded;
             return nextMiddleware();
           } else {
-            return nextMiddleware(new Error("AUTHENTICATION_FAILED: Token không chứa định danh người dùng hợp lệ"));
+            return nextMiddleware(new Error("INVALID_TOKEN: Token không hợp lệ hoặc sai loại token"));
           }
         } catch (jwtErr) {
           if (jwtErr.name === "TokenExpiredError") {
@@ -76,6 +377,10 @@ app.prepare().then(() => {
           });
 
           if (sessionToken && sessionToken.id) {
+            const activeCheck = await verifyActiveSocketUser(sessionToken.id);
+            if (!activeCheck.ok) {
+              return nextMiddleware(new Error(`${activeCheck.code}: ${activeCheck.message}`));
+            }
             socket.authenticatedUserId = sessionToken.id;
             socket.userPayload = sessionToken;
             return nextMiddleware();
@@ -285,11 +590,52 @@ app.prepare().then(() => {
 
   // Bắt đầu lắng nghe trên cổng 3000
   httpServer
-    .once("error", (err) => {
+    .once("error", async (err) => {
       console.error(err);
+      await pronunciadaSidecar.stop();
       process.exit(1);
     })
     .listen(port, "0.0.0.0", () => {
       console.log(`> Sẵn sàng! Hub-EL đang chạy trên http://${hostname}:${port} (0.0.0.0:${port})`);
     });
+
+  let isShuttingDown = false;
+  const handleShutdown = async () => {
+    if (isShuttingDown) return;
+    isShuttingDown = true;
+    try {
+      await pronunciadaSidecar.stop();
+    } catch {
+      // Ignore sidecar stop failure during shutdown
+    }
+    try {
+      await new Promise((resolve) => io.close(() => resolve()));
+    } catch {
+      // Ignore Socket.IO close errors
+    }
+    try {
+      await new Promise((resolve) => httpServer.close(() => resolve()));
+    } catch {
+      // Ignore HTTP server close errors
+    }
+    try {
+      await prisma.$disconnect();
+    } catch {
+      // Ignore Prisma disconnect errors
+    }
+    process.exit(0);
+  };
+
+  process.once("SIGINT", () => {
+    void handleShutdown();
+  });
+  process.once("SIGTERM", () => {
+    void handleShutdown();
+  });
+}
+
+bootstrap().catch(async (err) => {
+  console.error("Server bootstrap failed:", err);
+  await pronunciadaSidecar.stop();
+  process.exit(1);
 });

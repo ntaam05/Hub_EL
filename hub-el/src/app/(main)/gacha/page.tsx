@@ -5,13 +5,16 @@ import React, { useState, useMemo, useEffect, useRef } from 'react';
 import { useSession } from "next-auth/react";
 import { useRouter } from "next/navigation";
 import { rollGacha } from "@/actions/gacha";
+import { getFreshUserStatsAction } from "@/actions/user/learning";
 import { Gift, Info, History, Repeat } from 'lucide-react';
 import { cn } from "@/lib/utils";
 import { InfoModal } from "@/components/features/gacha/info-modal";
 import { ExchangeModal } from "@/components/features/gacha/exchange-modal";
 import { InventoryModal } from "@/components/features/gacha/inventory-tab"; 
 import { WikiCard3D } from "@/components/ui/wiki-card-3d"; 
-import { updateTaskProgressAction } from "@/actions/quests/progress";
+import { getDisplayWikiCardDescription } from "@/lib/wiki-card-description";
+import { dispatchAuthoritativeUserSync } from "@/lib/user-sync-events";
+import { CARD_STATUS_TOKENS } from "@/lib/card-theme";
 
 const COST_PER_ROLL = 100; // Tiêu hao 100 Xu mỗi lần
 
@@ -62,6 +65,8 @@ export default function GachaPage() {
 
   const [rollCount, setRollCount] = useState(1);
   const pressTimerRef = useRef<NodeJS.Timeout | null>(null);
+  const isRollingRef = useRef(false);
+  const revealTimersRef = useRef<Array<ReturnType<typeof setTimeout>>>([]);
 
   const [showInfo, setShowInfo] = useState(false);
   const [showHistory, setShowHistory] = useState(false);
@@ -75,7 +80,11 @@ export default function GachaPage() {
 
   // Clear timer tránh rò rỉ bộ nhớ
   useEffect(() => {
-    return () => { if (pressTimerRef.current) clearInterval(pressTimerRef.current); };
+    return () => {
+      if (pressTimerRef.current) clearInterval(pressTimerRef.current);
+      revealTimersRef.current.forEach((t) => clearTimeout(t));
+      revealTimersRef.current = [];
+    };
   }, []);
 
   // Tính scale tự động cho số lượng thẻ
@@ -162,7 +171,10 @@ export default function GachaPage() {
   };
 
   const executeRoll = async (count: number) => {
-    if (rollState !== 'idle' || status !== "authenticated" || !user?.id) return;
+    if (isRollingRef.current || rollState !== 'idle' || status !== "authenticated" || !user?.id) return;
+    isRollingRef.current = true;
+    revealTimersRef.current.forEach((t) => clearTimeout(t));
+    revealTimersRef.current = [];
     setRollState('drawing'); 
     setGachaResults([]); 
     setMessage(""); 
@@ -172,16 +184,29 @@ export default function GachaPage() {
       let newCards = 0;
       let dupes = 0;
       let errorMsg = "";
+      let lastSummary: {
+        remainingCoins?: number;
+        totalStardust?: number;
+        pitySR?: number;
+        pitySSR?: number;
+        pityUR?: number;
+      } | null = null;
 
       for (let i = 0; i < count; i++) {
         const res = (await rollGacha(user.id)) as any;
-        if (res.success) {
+        if (res?.success && res.card) {
           const dbCard = res.card;
-          const isNewCard = !res.message.includes("Trùng");
+          if (res.summary) {
+            lastSummary = res.summary;
+          }
+          const isNewCard =
+            typeof res.isNew === "boolean"
+              ? res.isNew
+              : !String(res.message || "").includes("Trùng");
 
           const cardData = { 
               ...dbCard, 
-              contentText: dbCard.contentText || "Dữ liệu đang được cập nhật...",
+              contentText: getDisplayWikiCardDescription(dbCard),
               wikiUrl: dbCard.url || dbCard.wikiUrl || `https://vi.wikipedia.org/wiki/${encodeURIComponent(dbCard.title)}`,
               isNewCard: isNewCard
           };
@@ -189,41 +214,71 @@ export default function GachaPage() {
           if (isNewCard) newCards++;
           else dupes++;
         } else {
-          errorMsg = res.message; 
+          errorMsg = res?.message || (res?.success ? "Không thể tải thông tin chi tiết thẻ bài." : ""); 
           break;
         }
       }
 
       if (results.length > 0) {
-        await update();
-        router.refresh();
-        updateTaskProgressAction(user.id, "GACHA_PULL", results.length);
-        updateTaskProgressAction(user.id, "SPEND_COIN", results.length * 100);
+        const cardIds = results.map((c) => Number(c.id)).filter((id) => Number.isFinite(id));
+        if (lastSummary) {
+          dispatchAuthoritativeUserSync({
+            profile: {
+              freeCoins: lastSummary.remainingCoins,
+              stardust: lastSummary.totalStardust,
+              pitySR: lastSummary.pitySR,
+              pitySSR: lastSummary.pitySSR,
+              pityUR: lastSummary.pityUR,
+            },
+            refreshInventory: true,
+            inventoryDetail: { source: "gacha", cardIds },
+            triggerAchievementsCheck: true,
+          });
+        } else {
+          const freshStats = await getFreshUserStatsAction().catch(() => null);
+          dispatchAuthoritativeUserSync({
+            profile: freshStats ?? null,
+            refreshInventory: true,
+            inventoryDetail: { source: "gacha", cardIds },
+            triggerAchievementsCheck: true,
+          });
+        }
+        void update().catch(() => {});
+
         if (results.length === 1) {
             setMessage(newCards > 0 ? "Nhận được thẻ mới!" : "Thẻ trùng lặp (+ Bụi sao)");
         } else {
             setMessage(`Đã rút ${results.length} thẻ: ${newCards} Mới, ${dupes} Trùng`);
         }
         
-        setTimeout(() => { 
+        const spinTimer = setTimeout(() => { 
           setRollState('spinning'); 
-          setTimeout(() => { 
+          const revealTimer = setTimeout(() => { 
             setRollState('revealed'); 
             setGachaResults(results); 
+            isRollingRef.current = false;
           }, 800); 
+          revealTimersRef.current.push(revealTimer);
         }, 3000); 
+        revealTimersRef.current.push(spinTimer);
       } else { 
         alert(errorMsg || "Lỗi khi rút thẻ."); 
         setRollState('idle'); 
         setRollCount(1);
+        isRollingRef.current = false;
       }
     } catch (err) { 
+      alert(err instanceof Error && err.message ? err.message : "Không thể kết nối máy chủ khi quay thẻ. Vui lòng thử lại.");
       setRollState('idle'); 
       setRollCount(1);
+      isRollingRef.current = false;
     }
   };
 
   const handleCloseCard = () => { 
+    revealTimersRef.current.forEach((t) => clearTimeout(t));
+    revealTimersRef.current = [];
+    isRollingRef.current = false;
     setRollState('idle'); 
     setGachaResults([]); 
     setRollCount(1); 
@@ -234,7 +289,7 @@ export default function GachaPage() {
   };
 
   return (
-    <div className={cn("relative flex flex-col w-full h-[calc(100vh-64px)] md:h-[calc(100vh-64px)] pb-16 md:pb-0 overflow-hidden font-sans transition-colors duration-700 ease-in-out select-none", isDarkMode ? 'bg-[#0b1120] text-slate-100' : 'bg-sky-100 text-slate-800')}>
+    <div className={cn("relative flex flex-col w-full h-full pb-16 md:pb-0 overflow-hidden font-sans transition-colors duration-700 ease-in-out select-none", isDarkMode ? 'bg-[#0b1120] text-slate-100' : 'bg-sky-100 text-slate-800')}>
       <style>{`
         @keyframes driftClouds { from { transform: translateX(-100%); } to { transform: translateX(120vw); } }
         @keyframes twinkleStar { 0%, 100% { opacity: 0.2; transform: scale(0.7); } 50% { opacity: 1; transform: scale(1.1); } }
@@ -314,11 +369,11 @@ export default function GachaPage() {
 
       {/* VÙNG CHỨA CÁC THẺ GACHA (GIAI ĐOẠN 1, 2, 3 NẰM CHUNG 1 TỌA ĐỘ) */}
       {rollState !== 'idle' && (
-  <div className={cn("absolute inset-0 flex flex-col items-center justify-center pointer-events-auto z-[100] p-4 transition-all duration-700", rollState === 'drawing' ? "bg-transparent backdrop-blur-none" : "bg-black/60 backdrop-blur-[6px]")} onClick={rollState === 'revealed' ? handleCloseCard : undefined}>
+  <div className={cn("absolute inset-0 flex flex-col items-center justify-center pointer-events-auto z-[100] p-4 transition-all duration-700", rollState === 'drawing' ? "bg-transparent backdrop-blur-none" : "bg-black/60 backdrop-blur-[6px]", rollState === 'revealed' && "overflow-y-auto")} onClick={rollState === 'revealed' ? handleCloseCard : undefined}>
           
           {rollState === 'revealed' && message && (
-            <div className={`absolute top-[10%] md:top-[8%] px-6 py-2.5 rounded-full z-50 shadow-2xl ${message.includes("Trùng") ? 'bg-orange-900/90 border border-orange-500' : 'bg-green-900/90 border border-green-500'}`}>
-              <p className={`text-sm font-black uppercase tracking-widest text-center ${message.includes("Trùng") ? "text-orange-400" : "text-green-400"}`}>{message}</p>
+            <div className={cn("absolute top-[10%] md:top-[8%] px-6 py-2.5 rounded-full z-50 shadow-2xl", message.includes("Trùng") ? CARD_STATUS_TOKENS.duplicateBanner.container : CARD_STATUS_TOKENS.newBanner.container)}>
+              <p className={cn("text-sm font-black uppercase tracking-widest text-center", message.includes("Trùng") ? CARD_STATUS_TOKENS.duplicateBanner.text : CARD_STATUS_TOKENS.newBanner.text)}>{message}</p>
             </div>
           )}
 
@@ -349,7 +404,7 @@ export default function GachaPage() {
                               
                               {/* HUY HIỆU THẺ MỚI */}
                               {card.isNewCard && (
-                                 <div className="absolute -top-3 -right-3 z-[110] bg-red-500 text-white text-[11px] sm:text-sm font-black px-3 sm:px-4 py-1.5 rounded-full shadow-[0_0_15px_rgba(239,68,68,0.8)] border-2 border-white dark:border-slate-800 rotate-12 animate-bounce pointer-events-none">
+                                 <div className={cn("absolute -top-3 -right-3 z-[110] text-[11px] sm:text-sm font-black px-3 sm:px-4 py-1.5 rounded-full rotate-12 animate-bounce pointer-events-none", CARD_STATUS_TOKENS.newBadge)}>
                                     NEW!
                                  </div>
                               )}
@@ -367,11 +422,11 @@ export default function GachaPage() {
         </div>
       )}
 
-      <div className="absolute bottom-20 md:bottom-6 left-4 md:left-6 z-20 flex gap-4 pointer-events-auto">
+      <div className="absolute bottom-20 md:bottom-6 left-4 md:left-6 z-20 flex gap-2 sm:gap-4 pointer-events-auto">
         <button onClick={() => setShowExchange(true)} className={`flex items-center gap-2 px-3 sm:px-5 py-2.5 sm:py-3 backdrop-blur-md border rounded-xl font-medium transition-all hover:scale-105 shadow-lg ${isDarkMode ? 'bg-slate-800/80 text-green-400 border-green-800' : 'bg-white/80 text-green-700 border-green-300'}`}>
           <Repeat size={20} /><span className="hidden sm:inline">Đổi bụi sao</span>
         </button>
-        <button onClick={() => setShowInfo(true)} className={`flex items-center gap-2 px-5 py-3 backdrop-blur-md border rounded-xl font-medium transition-all hover:scale-105 shadow-lg ${isDarkMode ? 'bg-slate-800/80 text-slate-300 border-slate-600' : 'bg-white/80 text-gray-700 border-gray-300'}`}>
+        <button onClick={() => setShowInfo(true)} className={`flex items-center gap-2 px-3 sm:px-5 py-2.5 sm:py-3 backdrop-blur-md border rounded-xl font-medium transition-all hover:scale-105 shadow-lg ${isDarkMode ? 'bg-slate-800/80 text-slate-300 border-slate-600' : 'bg-white/80 text-gray-700 border-gray-300'}`}>
           <Info size={20} /><span className="hidden sm:inline">Chi tiết</span>
         </button>
       </div>
@@ -385,17 +440,17 @@ export default function GachaPage() {
           onContextMenu={(e) => e.preventDefault()} 
           disabled={rollState !== 'idle' || status === "loading"} 
           className={cn(
-            "group relative flex items-center justify-center gap-3 px-6 sm:px-8 py-3 font-bold rounded-2xl transition-all disabled:opacity-50 disabled:cursor-not-allowed overflow-hidden shadow-lg hover:scale-[1.02] active:scale-95 touch-none select-none",
+            "group relative flex items-center justify-center gap-2 sm:gap-3 px-4 sm:px-8 py-2.5 sm:py-3 font-bold rounded-2xl transition-all disabled:opacity-50 disabled:cursor-not-allowed overflow-hidden shadow-lg hover:scale-[1.02] active:scale-95 touch-none select-none",
             isDarkMode ? 'bg-gradient-to-r from-blue-600 to-purple-600 text-white shadow-[0_0_20px_rgba(59,130,246,0.4)]' 
                        : 'bg-gradient-to-r from-pink-500 to-rose-500 text-white shadow-[0_0_20px_rgba(244,114,182,0.4)]'
           )}
         >
           <div className="absolute inset-0 -translate-x-full bg-gradient-to-r from-transparent via-white/30 to-transparent group-hover:animate-[shimmer_1.5s_infinite]"></div>
           
-          <Gift size={28} className={rollState !== 'idle' ? "animate-spin opacity-50" : "animate-bounce drop-shadow-md"} />
+          <Gift className={cn("w-5 h-5 sm:w-7 sm:h-7 shrink-0", rollState !== 'idle' ? "animate-spin opacity-50" : "animate-bounce drop-shadow-md")} />
           
-          <div className="flex flex-col items-start text-left ml-1">
-             <span className="text-lg sm:text-xl uppercase tracking-wider leading-tight drop-shadow-sm">
+          <div className="flex flex-col items-start text-left sm:ml-1">
+             <span className="text-sm sm:text-xl uppercase tracking-wider leading-tight drop-shadow-sm">
                {rollState !== 'idle' ? 'Đang tìm...' : `Tìm Tri Thức x${rollCount}`}
              </span>
              {rollState === 'idle' && (

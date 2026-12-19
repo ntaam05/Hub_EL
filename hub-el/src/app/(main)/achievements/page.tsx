@@ -93,7 +93,7 @@ export default function AchievementsPage() {
   }, [serverData, viewMode]);
 
   return (
-    <div className="min-h-[calc(100vh-64px)] bg-slate-50 dark:bg-[#050810] p-4 md:p-6 lg:p-8 overflow-hidden relative">
+    <div className="min-h-full bg-slate-50 dark:bg-[#050810] p-4 md:p-6 lg:p-8 overflow-x-hidden relative">
 
       <div className="fixed inset-0 overflow-hidden pointer-events-none z-0">
         <div className="absolute top-[20%] left-[10%] w-[800px] h-[800px] bg-sky-400/20 dark:bg-sky-500/10 rounded-full blur-[128px] animate-spin [animation-duration:70s]" />
@@ -104,7 +104,10 @@ export default function AchievementsPage() {
       <div className="w-full mx-auto space-y-6 relative z-10">
         
         {/* HEADER */}
-        <div className="flex flex-col md:flex-row md:items-end justify-between gap-6 bg-white dark:bg-[#111827] p-6 lg:p-8 rounded-3xl border border-slate-200 dark:border-slate-800 shadow-sm relative overflow-hidden">
+        <div
+          className="ux-reveal flex flex-col md:flex-row md:items-end justify-between gap-6 bg-white dark:bg-[#111827] p-6 lg:p-8 rounded-3xl border border-slate-200 dark:border-slate-800 shadow-sm relative overflow-hidden"
+          style={{ "--stagger": "0ms" } as React.CSSProperties}
+        >
           <div className="absolute top-0 right-0 w-64 h-64 bg-yellow-400/10 blur-[80px] rounded-full pointer-events-none" />
           
           <div className="relative z-10">
@@ -131,7 +134,10 @@ export default function AchievementsPage() {
         </div>
 
         {/* BỘ LỌC */}
-        <div className="flex bg-white dark:bg-slate-800 p-1.5 rounded-xl shadow-sm border border-slate-200 dark:border-slate-700 w-fit">
+        <div
+          className="ux-reveal flex bg-white dark:bg-slate-800 p-1.5 rounded-xl shadow-sm border border-slate-200 dark:border-slate-700 w-fit"
+          style={{ "--stagger": "70ms" } as React.CSSProperties}
+        >
           <button 
             onClick={() => setViewMode('PROGRESS')}
             className={cn("flex items-center gap-2 px-5 py-2.5 text-sm font-bold rounded-lg transition-all", viewMode === 'PROGRESS' ? "bg-slate-100 dark:bg-slate-900 text-slate-900 dark:text-white shadow-sm" : "text-slate-500 hover:text-slate-700 dark:hover:text-slate-300")}
@@ -158,8 +164,8 @@ export default function AchievementsPage() {
             <p className="font-bold">Bạn chưa thu thập được thành tựu nào.</p>
           </div>
         ) : (
-          <div className="grid grid-cols-[repeat(auto-fill,minmax(320px,1fr))] gap-4 sm:gap-5 lg:gap-6 animate-in slide-in-from-bottom-4">
-            {displayList.map((sData) => {
+          <div className="grid grid-cols-[repeat(auto-fill,minmax(320px,1fr))] gap-4 sm:gap-5 lg:gap-6">
+            {displayList.map((sData, idx) => {
               const achConfig = ACHIEVEMENT_LIST.find(c => c.id === sData.id);
               if (!achConfig) return null;
 
@@ -171,8 +177,11 @@ export default function AchievementsPage() {
               const tierStyle = TIER_STYLES[sData.tier] || TIER_STYLES[1];
 
               return (
-                <div key={sData.id} className={cn(
-                  "p-5 rounded-2xl border transition-all duration-300 relative overflow-hidden flex flex-col group",
+                <div
+                  key={sData.id}
+                  style={{ "--stagger": `${Math.min(idx, 12) * 45}ms` } as React.CSSProperties}
+                  className={cn(
+                  "ux-item-reveal p-5 rounded-2xl border transition-all duration-300 relative overflow-hidden flex flex-col group hover:-translate-y-0.5",
                   isUnlocked 
                     ? `bg-white dark:bg-[#111827] shadow-[0_4px_20px_rgba(0,0,0,0.05)] dark:shadow-none ${tierStyle.border}` 
                     : `bg-slate-50 dark:bg-[#0a0f18] border-slate-200 dark:border-slate-800 opacity-90 hover:opacity-100 hover:${tierStyle.border}`

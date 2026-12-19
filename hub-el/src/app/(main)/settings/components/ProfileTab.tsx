@@ -31,6 +31,7 @@ export default function ProfileTab({ showNotification }: { showNotification: (ms
   const [tempInterests, setTempInterests] = useState<string[]>([]); 
   
   const [imageSrc, setImageSrc] = useState<File | string | null>(null);
+  const [currentAvatar, setCurrentAvatar] = useState<string | null>(null);
   const [stagedAvatar, setStagedAvatar] = useState<string | null>(null);
   const [zoom, setZoom] = useState(1);
   const editorRef = useRef<any>(null); 
@@ -54,6 +55,7 @@ export default function ProfileTab({ showNotification }: { showNotification: (ms
                 setFullName(currentUser.fullName || currentUser.name || "");
                 setUsername(currentUser.username || "");
                 setBio(currentUser.bio || "");
+                setCurrentAvatar(currentUser.displayAvatar || currentUser.image || currentUser.avatar || null);
                 
                 // 🚨 ĐÃ FIX: Lọc sạch trùng lặp dữ liệu bằng Set ngay khi parse từ DB
                 try { 
@@ -121,7 +123,7 @@ export default function ProfileTab({ showNotification }: { showNotification: (ms
     <div className="animate-in fade-in flex flex-col gap-10">
       <div className="flex items-center gap-6">
         <div className="relative group cursor-pointer">
-          <img src={stagedAvatar || session?.user?.image || "https://i.pravatar.cc/150"} className="w-24 h-24 rounded-full object-cover border-4 border-white dark:border-slate-800 shadow-md" />
+          <img src={stagedAvatar || currentAvatar || session?.user?.image || "https://i.pravatar.cc/150"} className="w-24 h-24 rounded-full object-cover border-4 border-white dark:border-slate-800 shadow-md" />
           <label className="absolute inset-0 bg-black/50 rounded-full flex flex-col items-center justify-center opacity-0 group-hover:opacity-100 transition-opacity cursor-pointer">
               <Camera size={20} className="text-white mb-1" />
               <span className="text-[10px] text-white font-bold uppercase">Thay đổi</span>
