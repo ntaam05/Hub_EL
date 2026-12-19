@@ -9,6 +9,14 @@ import { getWikiManagementData } from "@/actions/wiki-manager";
 import { WikiCard3D } from "@/components/ui/wiki-card-3d";
 import { Library, Search, ArrowLeft, Volume2, BookOpen, Layers, X, Globe, ChevronDown, Check } from "lucide-react";
 import { cn } from "@/lib/utils";
+import "../dashboard/lucian-dashboard.css";
+
+const METEORS = [
+  { top: "8%", left: "24%", len: "145px", dur: "4.8s", del: "0.2s" },
+  { top: "22%", left: "66%", len: "175px", dur: "5.5s", del: "1.4s" },
+  { top: "45%", left: "44%", len: "155px", dur: "5.1s", del: "0.8s" },
+  { top: "68%", left: "80%", len: "135px", dur: "4.6s", del: "2.3s" },
+];
 
 const SUPPORTED_LANGUAGES = ["Tiếng Anh", "Tiếng Nhật", "Tiếng Hàn", "Tiếng Trung", "Tiếng Pháp", "Tiếng Đức"];
 
@@ -231,14 +239,36 @@ export default function VocabularyPage() {
   };
 
   return (
-    <div className="relative flex flex-col h-[calc(100vh-64px)] bg-slate-50 dark:bg-[#050810] font-sans text-slate-900 dark:text-slate-100 overflow-hidden">
+    <div className="ux dash-bg-gradient relative flex flex-col min-h-[calc(100vh-64px)] w-full font-sans text-slate-900 dark:text-slate-100 overflow-x-hidden">
       <style dangerouslySetInnerHTML={{__html: `::-webkit-scrollbar { display: none !important; width: 0 !important; height: 0 !important; } * { scrollbar-width: none !important; -ms-overflow-style: none !important; }`}} />
 
-      <div className="flex-1 overflow-y-auto p-4 md:p-6 lg:p-8">
+      {/* Hiệu ứng sao băng chạy nền đồng bộ các trang khác */}
+      <div className="dash-meteors" aria-hidden="true">
+        {METEORS.map((m, idx) => (
+          <span
+            key={idx}
+            className="dash-meteor"
+            style={
+              {
+                "--my": m.top,
+                "--mx": m.left,
+                "--mlen": m.len,
+                "--mdur": m.dur,
+                "--mdel": m.del,
+              } as React.CSSProperties
+            }
+          />
+        ))}
+      </div>
+
+      <div className="relative z-10 flex-1 p-4 md:p-6 lg:p-8 pb-24 md:pb-8">
         <div className="w-full mx-auto space-y-6">
           
           {/* HEADER */}
-          <div className="flex flex-col md:flex-row md:items-end justify-between gap-4">
+          <div
+            className="ux-reveal flex flex-col md:flex-row md:items-end justify-between gap-4"
+            style={{ "--stagger": "0ms" } as React.CSSProperties}
+          >
             <div>
               <button onClick={() => router.back()} className="flex items-center gap-1.5 text-sm font-bold text-slate-500 hover:text-blue-600 dark:text-slate-400 dark:hover:text-blue-400 mb-4 transition-colors"><ArrowLeft size={16} /> Quay lại</button>
               <h1 className="text-2xl md:text-3xl font-black text-slate-900 dark:text-white uppercase tracking-wider flex items-center gap-3"><Library className="text-indigo-500" size={28} /> Kho Từ Vựng</h1>
@@ -281,7 +311,10 @@ export default function VocabularyPage() {
           </div>
 
           {/* FILTERS */}
-          <div className="flex flex-col lg:flex-row gap-4">
+          <div
+            className="ux-reveal flex flex-col lg:flex-row gap-4"
+            style={{ "--stagger": "70ms" } as React.CSSProperties}
+          >
             <div className="relative flex-1">
               <div className="absolute inset-y-0 left-4 flex items-center pointer-events-none"><Search className="w-5 h-5 text-slate-400" /></div>
               <input type="text" placeholder="Tìm kiếm từ hoặc nghĩa tiếng Việt..." value={searchQuery} onChange={(e) => setSearchQuery(e.target.value)} className="w-full pl-12 pr-10 py-3.5 rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#111827] text-slate-900 dark:text-white font-medium outline-none focus:border-indigo-500 dark:focus:border-indigo-500 transition-colors shadow-sm" />
@@ -298,7 +331,11 @@ export default function VocabularyPage() {
 
           {/* LIST */}
           {isLoading ? (
-            <div className="py-20 text-center text-slate-500 font-bold animate-pulse">Đang lật mở từ điển...</div>
+            <div className="grid grid-cols-[repeat(auto-fill,minmax(280px,1fr))] gap-4 sm:gap-5 lg:gap-6">
+              {[0, 1, 2, 3, 4, 5].map((i) => (
+                <div key={i} className="h-48 rounded-2xl ux-skeleton" />
+              ))}
+            </div>
           ) : filteredVocabs.length === 0 ? (
             <div className="py-20 flex flex-col items-center justify-center text-slate-500">
               <Layers className="w-16 h-16 mb-4 opacity-20" />
@@ -306,11 +343,15 @@ export default function VocabularyPage() {
               <p className="text-sm mt-1">Hãy thử tìm từ khóa khác hoặc quay thẻ Gacha để nạp thêm tri thức!</p>
             </div>
           ) : (
-            <div className="grid grid-cols-[repeat(auto-fill,minmax(280px,1fr))] gap-4 sm:gap-5 lg:gap-6 animate-in slide-in-from-bottom-4">
+            <div className="grid grid-cols-[repeat(auto-fill,minmax(280px,1fr))] gap-4 sm:gap-5 lg:gap-6">
               {filteredVocabs.map((v, i) => {
                 const { phonetic, pron, exp } = parseVocabDesc(v.englishDesc);
                 return (
-                  <div key={i} className="bg-white dark:bg-[#111827] border border-slate-200 dark:border-slate-800 rounded-2xl p-5 shadow-sm hover:shadow-md hover:border-indigo-300 dark:hover:border-indigo-700/50 transition-all flex flex-col group">
+                  <div
+                    key={i}
+                    style={{ "--stagger": `${Math.min(i, 12) * 40}ms` } as React.CSSProperties}
+                    className="ux-item-reveal dash-card rounded-2xl p-5 hover:shadow-md hover:-translate-y-0.5 hover:border-indigo-300 dark:hover:border-indigo-500/40 transition-all flex flex-col group"
+                  >
                     <div className="flex justify-between items-start mb-3">
                       <div className="flex-1 pr-2">
                         <h3 className="text-xl font-black text-indigo-700 dark:text-indigo-400 break-words leading-tight mb-1">{safeText(v.word)}</h3>

@@ -115,8 +115,11 @@ export default function SettingsPage() {
       )}
 
       {/* Khung dữ liệu tràn đều 2 bên màn hình */}
-      <div className="relative z-10 w-full px-4 sm:px-6 pb-24 md:pb-10 pt-5 space-y-5 dash-enter">
-        <div className="dash-hero-card rounded-2xl p-5 sm:p-6 flex items-center gap-3.5">
+      <div className="relative z-10 w-full px-4 sm:px-6 pb-24 md:pb-10 pt-5 space-y-5">
+        <div
+          className="dash-hero-card ux-reveal rounded-2xl p-5 sm:p-6 flex items-center gap-3.5"
+          style={{ "--stagger": "0ms" } as React.CSSProperties}
+        >
           <div className="w-11 h-11 rounded-xl bg-[var(--ux-accent-soft)] text-[var(--ux-accent)] flex items-center justify-center shrink-0">
             <Settings className="w-5 h-5" strokeWidth={1.75} />
           </div>
@@ -132,7 +135,10 @@ export default function SettingsPage() {
 
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-start">
           {/* TABS SIDEBAR */}
-          <aside className="lg:col-span-3 dash-card rounded-2xl p-2 flex flex-col gap-1">
+          <aside
+            className="lg:col-span-3 dash-card ux-reveal rounded-2xl p-2 flex flex-col gap-1"
+            style={{ "--stagger": "70ms" } as React.CSSProperties}
+          >
             {TABS.map((tab) => {
               const Icon = tab.icon;
               const isActive = activeTab === tab.id;
@@ -142,10 +148,10 @@ export default function SettingsPage() {
                   type="button"
                   onClick={() => setActiveTab(tab.id)}
                   className={cn(
-                    "w-full flex items-center gap-3 px-3.5 py-3 rounded-xl text-left transition-colors border",
+                    "w-full flex items-center gap-3 px-3.5 py-3 rounded-xl text-left transition-all duration-200 border active:scale-[0.98]",
                     isActive
                       ? "bg-[var(--ux-accent-soft)] border-[var(--ux-accent)]/30 text-[var(--ux-accent)]"
-                      : "border-transparent text-[var(--ux-ink-2)] hover:bg-[var(--ux-surface-2)] hover:text-[var(--ux-ink)]"
+                      : "border-transparent text-[var(--ux-ink-2)] hover:bg-[var(--ux-surface-2)] hover:text-[var(--ux-ink)] hover:translate-x-0.5"
                   )}
                 >
                   <Icon className="w-4 h-4 shrink-0" strokeWidth={1.75} />
@@ -163,19 +169,24 @@ export default function SettingsPage() {
           </aside>
 
           {/* NỘI DUNG TAB */}
-          <section className="lg:col-span-9 dash-card rounded-2xl p-5 sm:p-7 min-h-[420px]">
-            {activeTab === "profile" && (
-              <ProfileTab showNotification={showNotification} />
-            )}
-            {activeTab === "security" && (
-              <SecurityTab showNotification={showNotification} />
-            )}
-            {activeTab === "privacy" && (
-              <PrivacyTab showNotification={showNotification} />
-            )}
-            {activeTab === "notifications" && (
-              <NotificationsTab showNotification={showNotification} />
-            )}
+          <section
+            className="lg:col-span-9 dash-card ux-reveal rounded-2xl p-5 sm:p-7 min-h-[420px]"
+            style={{ "--stagger": "130ms" } as React.CSSProperties}
+          >
+            <div key={activeTab} className="page-tab-enter">
+              {activeTab === "profile" && (
+                <ProfileTab showNotification={showNotification} />
+              )}
+              {activeTab === "security" && (
+                <SecurityTab showNotification={showNotification} />
+              )}
+              {activeTab === "privacy" && (
+                <PrivacyTab showNotification={showNotification} />
+              )}
+              {activeTab === "notifications" && (
+                <NotificationsTab showNotification={showNotification} />
+              )}
+            </div>
           </section>
         </div>
       </div>

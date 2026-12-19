@@ -1,6 +1,7 @@
 "use client";
 
 import React, { useState, useEffect } from "react";
+import { createPortal } from "react-dom";
 import { useSession } from "next-auth/react";
 import { 
   ShieldAlert, AlertTriangle, Ban, 
@@ -98,40 +99,59 @@ export default function ModerationPage() {
   return (
     <div className="p-4 md:p-8 w-full max-w-7xl mx-auto space-y-8 font-sans text-slate-900 dark:text-slate-100 relative">
       
-      {notification && (
-        <div className={`fixed top-10 right-10 z-[600] flex items-center gap-3 px-5 py-3 rounded-xl shadow-2xl border bg-white dark:bg-slate-900 animate-in fade-in slide-in-from-top-5 ${notification.type === 'error' ? 'border-red-500 text-red-500' : 'border-green-500 text-green-500'}`}>
-          <span className="font-bold text-sm">{notification.msg}</span>
-          <button onClick={() => setNotification(null)}><X className="w-4 h-4" /></button>
-        </div>
-      )}
+      {notification &&
+        typeof document !== "undefined" &&
+        createPortal(
+          <div
+            className={`fixed top-20 right-4 sm:right-6 z-[9999] flex items-center gap-3 px-5 py-3.5 rounded-xl shadow-2xl border max-w-[calc(100vw-2rem)] sm:max-w-md bg-white dark:bg-slate-900 animate-in fade-in slide-in-from-top-5 ${
+              notification.type === "error"
+                ? "border-red-500 text-red-500"
+                : "border-green-500 text-green-600 dark:text-green-400"
+            }`}
+          >
+            <span className="font-bold text-sm leading-snug">{notification.msg}</span>
+            <button
+              type="button"
+              onClick={() => setNotification(null)}
+              className="shrink-0 opacity-75 hover:opacity-100"
+              aria-label="Đóng thông báo"
+            >
+              <X className="w-4 h-4" />
+            </button>
+          </div>,
+          document.body
+        )}
 
-      {confirmModal && (
-        <div className="fixed inset-0 z-[500] flex items-center justify-center bg-black/60 backdrop-blur-sm animate-in fade-in">
-          <div className="bg-white dark:bg-[#1a1d21] rounded-3xl p-6 md:p-8 max-w-md w-full mx-4 shadow-2xl border border-slate-200 dark:border-slate-800 animate-in zoom-in-95 text-center flex flex-col items-center">
-            <div className={`w-16 h-16 rounded-full flex items-center justify-center mb-5 ${confirmModal.type === 'BAN' ? 'bg-red-100 text-red-500 dark:bg-red-500/10' : 'bg-emerald-100 text-emerald-500 dark:bg-emerald-500/10'}`}>
-              {confirmModal.type === 'BAN' ? <Ban className="w-8 h-8" /> : <RefreshCcw className="w-8 h-8" />}
+      {confirmModal &&
+        typeof document !== "undefined" &&
+        createPortal(
+          <div className="fixed inset-0 z-[9998] flex items-center justify-center bg-black/60 backdrop-blur-sm animate-in fade-in">
+            <div className="bg-white dark:bg-[#1a1d21] rounded-3xl p-6 md:p-8 max-w-md w-full mx-4 shadow-2xl border border-slate-200 dark:border-slate-800 animate-in zoom-in-95 text-center flex flex-col items-center">
+              <div className={`w-16 h-16 rounded-full flex items-center justify-center mb-5 ${confirmModal.type === 'BAN' ? 'bg-red-100 text-red-500 dark:bg-red-500/10' : 'bg-emerald-100 text-emerald-500 dark:bg-emerald-500/10'}`}>
+                {confirmModal.type === 'BAN' ? <Ban className="w-8 h-8" /> : <RefreshCcw className="w-8 h-8" />}
+              </div>
+              <h3 className="text-xl font-black text-slate-900 dark:text-white mb-2">{confirmModal.title}</h3>
+              <p className="text-sm text-slate-500 dark:text-slate-400 mb-8 leading-relaxed">
+                {confirmModal.message}
+              </p>
+              <div className="flex w-full gap-3">
+                <button 
+                  onClick={() => setConfirmModal(null)} 
+                  className="flex-1 py-3 rounded-xl font-bold text-slate-600 bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 dark:text-slate-300 dark:hover:bg-slate-700 transition-colors"
+                >
+                  Hủy bỏ
+                </button>
+                <button 
+                  onClick={executeConfirm} 
+                  className={`flex-1 py-3 rounded-xl font-bold text-white transition-colors shadow-lg ${confirmModal.type === 'BAN' ? 'bg-red-600 hover:bg-red-700 shadow-red-500/30' : 'bg-emerald-600 hover:bg-emerald-700 shadow-emerald-500/30'}`}
+                >
+                  Đồng ý
+                </button>
+              </div>
             </div>
-            <h3 className="text-xl font-black text-slate-900 dark:text-white mb-2">{confirmModal.title}</h3>
-            <p className="text-sm text-slate-500 dark:text-slate-400 mb-8 leading-relaxed">
-              {confirmModal.message}
-            </p>
-            <div className="flex w-full gap-3">
-              <button 
-                onClick={() => setConfirmModal(null)} 
-                className="flex-1 py-3 rounded-xl font-bold text-slate-600 bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 dark:text-slate-300 dark:hover:bg-slate-700 transition-colors"
-              >
-                Hủy bỏ
-              </button>
-              <button 
-                onClick={executeConfirm} 
-                className={`flex-1 py-3 rounded-xl font-bold text-white transition-colors shadow-lg ${confirmModal.type === 'BAN' ? 'bg-red-600 hover:bg-red-700 shadow-red-500/30' : 'bg-emerald-600 hover:bg-emerald-700 shadow-emerald-500/30'}`}
-              >
-                Đồng ý
-              </button>
-            </div>
-          </div>
-        </div>
-      )}
+          </div>,
+          document.body
+        )}
 
       {/* HEADER */}
       <div className="flex flex-col md:flex-row justify-between items-start md:items-center gap-4">

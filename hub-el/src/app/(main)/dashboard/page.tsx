@@ -27,7 +27,11 @@ import {
 } from "@/actions/user/learning";
 import { getRecommendedDashboardVideosAction } from "@/actions/video/video";
 import { getFavoriteVideosAction } from "@/actions/video/favorite";
-import { RollingActionButton, SpotlightVideoCard } from "./LucianPrimitives";
+import {
+  AnimatedNumber,
+  RollingActionButton,
+  SpotlightVideoCard,
+} from "./LucianPrimitives";
 import "./lucian-dashboard.css";
 
 function formatTimeAgo(dateString: string) {
@@ -89,8 +93,16 @@ export default function DashboardPage() {
     xp: number;
     coins: number;
   } | null>(null);
+  const [dataReady, setDataReady] = useState(false);
 
   const hasFetched = useRef(false);
+
+  useEffect(() => {
+    if (!loading && data) {
+      const raf = requestAnimationFrame(() => setDataReady(true));
+      return () => cancelAnimationFrame(raf);
+    }
+  }, [loading, data]);
 
   useEffect(() => {
     if (session?.user?.id && !hasFetched.current) {
@@ -179,8 +191,96 @@ export default function DashboardPage() {
 
   if (loading) {
     return (
-      <div className="dash-bg-gradient flex justify-center items-center min-h-[70vh]">
-        <Loader2 className="w-8 h-8 animate-spin text-[var(--ux-accent)]" />
+      <div className="ux dash-bg-gradient relative min-h-screen w-full overflow-x-hidden">
+        <div className="relative z-10 w-full px-4 sm:px-6 pb-24 md:pb-8 pt-5 space-y-5">
+          {/* Skeleton Hàng 1 */}
+          <div className="grid grid-cols-1 xl:grid-cols-12 gap-5 items-stretch">
+            <div className="xl:col-span-8 dash-hero-card rounded-2xl p-5 sm:p-6 lg:p-7 space-y-5">
+              <div className="flex items-center justify-between pb-4 border-b border-[var(--ux-line)]">
+                <div className="flex items-center gap-3">
+                  <div className="w-10 h-10 rounded-full dash-skeleton shrink-0" />
+                  <div className="space-y-2">
+                    <div className="h-4 w-36 rounded-md dash-skeleton" />
+                    <div className="h-3 w-28 rounded-md dash-skeleton" />
+                  </div>
+                </div>
+                <div className="hidden sm:block h-4 w-24 rounded-md dash-skeleton" />
+              </div>
+              <div className="flex flex-col md:flex-row gap-5 lg:gap-7 items-center">
+                <div className="w-full md:w-[310px] lg:w-[360px] aspect-video rounded-xl dash-skeleton shrink-0" />
+                <div className="flex-1 w-full space-y-4">
+                  <div className="h-5 w-28 rounded-md dash-skeleton" />
+                  <div className="space-y-2">
+                    <div className="h-5 w-full rounded-md dash-skeleton" />
+                    <div className="h-5 w-3/4 rounded-md dash-skeleton" />
+                  </div>
+                  <div className="h-2 w-full rounded-full dash-skeleton" />
+                  <div className="flex justify-end">
+                    <div className="h-11 w-44 rounded-xl dash-skeleton" />
+                  </div>
+                </div>
+              </div>
+            </div>
+            <div className="xl:col-span-4 dash-card rounded-2xl p-4 sm:p-5 space-y-3">
+              <div className="flex items-center justify-between">
+                <div className="space-y-2">
+                  <div className="h-4 w-32 rounded-md dash-skeleton" />
+                  <div className="h-3 w-40 rounded-md dash-skeleton" />
+                </div>
+                <div className="w-11 h-11 rounded-full dash-skeleton" />
+              </div>
+              <div className="space-y-2 pt-1">
+                {[0, 1, 2, 3].map((i) => (
+                  <div key={i} className="h-10 w-full rounded-lg dash-skeleton" />
+                ))}
+              </div>
+            </div>
+          </div>
+
+          {/* Skeleton Hàng 2 */}
+          <div className="grid grid-cols-1 xl:grid-cols-12 gap-5 items-stretch">
+            <div className="xl:col-span-7 dash-card rounded-2xl p-4 sm:p-5 space-y-3.5">
+              <div className="h-4 w-32 rounded-md dash-skeleton" />
+              <div className="flex gap-3.5 overflow-hidden">
+                {[0, 1, 2].map((i) => (
+                  <div key={i} className="w-[215px] shrink-0 space-y-2.5">
+                    <div className="w-full aspect-video rounded-xl dash-skeleton" />
+                    <div className="h-3.5 w-4/5 rounded dash-skeleton" />
+                    <div className="h-3 w-1/2 rounded dash-skeleton" />
+                  </div>
+                ))}
+              </div>
+            </div>
+            <div className="xl:col-span-5 dash-card rounded-2xl p-4 sm:p-5 space-y-3">
+              <div className="h-4 w-36 rounded-md dash-skeleton" />
+              <div className="space-y-2.5">
+                {[0, 1, 2, 3].map((i) => (
+                  <div key={i} className="flex items-center gap-3 py-1">
+                    <div className="w-8 h-8 rounded-lg dash-skeleton shrink-0" />
+                    <div className="flex-1 space-y-1.5">
+                      <div className="h-3.5 w-3/4 rounded dash-skeleton" />
+                      <div className="h-3 w-1/2 rounded dash-skeleton" />
+                    </div>
+                  </div>
+                ))}
+              </div>
+            </div>
+          </div>
+
+          {/* Skeleton Hàng 3 */}
+          <div className="dash-card rounded-2xl p-4 sm:p-5 space-y-3.5">
+            <div className="h-4 w-28 rounded-md dash-skeleton" />
+            <div className="flex gap-4 overflow-hidden">
+              {[0, 1, 2, 3].map((i) => (
+                <div key={i} className="w-[250px] shrink-0 space-y-2.5">
+                  <div className="w-full aspect-video rounded-xl dash-skeleton" />
+                  <div className="h-3.5 w-5/6 rounded dash-skeleton" />
+                  <div className="h-3 w-1/2 rounded dash-skeleton" />
+                </div>
+              ))}
+            </div>
+          </div>
+        </div>
       </div>
     );
   }
@@ -231,13 +331,16 @@ export default function DashboardPage() {
       </div>
 
       {/* Khung dữ liệu tràn đều 2 bên màn hình */}
-      <div className="relative z-10 w-full px-4 sm:px-6 pb-24 md:pb-8 pt-5 space-y-5 dash-enter">
+      <div className="relative z-10 w-full px-4 sm:px-6 pb-24 md:pb-8 pt-5 space-y-5">
         {/* ==================================== */}
         {/* HÀNG 1: TIẾP TỤC HỌC (LỚN) + NHIỆM VỤ HÔM NAY (GỌN) */}
         {/* ==================================== */}
         <div className="grid grid-cols-1 xl:grid-cols-12 gap-5 items-stretch">
           {/* CỘT TRÁI (8/12): TIẾP TỤC HỌC NỔI BẬT */}
-          <section className="xl:col-span-8 dash-hero-card rounded-2xl p-5 sm:p-6 lg:p-7 flex flex-col justify-between gap-5">
+          <section
+            className="xl:col-span-8 dash-hero-card dash-reveal rounded-2xl p-5 sm:p-6 lg:p-7 flex flex-col justify-between gap-5"
+            style={{ "--stagger": "0ms" } as React.CSSProperties}
+          >
             {/* Thanh thông tin học viên gọn phía trên */}
             <div className="flex items-center justify-between gap-4 pb-4 border-b border-[var(--ux-line)]">
               <div className="flex items-center gap-3 min-w-0">
@@ -258,7 +361,7 @@ export default function DashboardPage() {
                       {displayName}
                     </h1>
                     <span className="text-[11px] font-medium tabular-nums text-[var(--ux-accent)] bg-[var(--ux-accent-soft)] px-2 py-0.5 rounded-md">
-                      Cấp {level}
+                      Cấp <AnimatedNumber value={level} duration={600} />
                     </span>
                   </div>
                   <p className="text-xs text-[var(--ux-ink-3)] truncate">
@@ -290,11 +393,11 @@ export default function DashboardPage() {
                     <img
                       src={data.continueLearning.thumbnailUrl}
                       alt={data.continueLearning.title}
-                      className="w-full h-full object-cover"
+                      className="w-full h-full object-cover transition-transform duration-500 ease-out group-hover:scale-105"
                     />
                   )}
                   <div className="absolute inset-0 bg-black/25 group-hover:bg-black/35 transition-colors flex items-center justify-center">
-                    <span className="w-12 h-12 rounded-full bg-black/65 text-white flex items-center justify-center border border-white/20">
+                    <span className="w-12 h-12 rounded-full bg-black/65 text-white flex items-center justify-center border border-white/20 transition-transform duration-300 ease-out group-hover:scale-110">
                       <Play className="w-5 h-5 fill-current ml-0.5" />
                     </span>
                   </div>
@@ -327,13 +430,21 @@ export default function DashboardPage() {
                           Tiến độ bài học
                         </span>
                         <span className="font-semibold tabular-nums text-[var(--ux-ink)]">
-                          {data.continueLearning.progress}%
+                          <AnimatedNumber
+                            value={Number(data.continueLearning.progress) || 0}
+                            duration={850}
+                            suffix="%"
+                          />
                         </span>
                       </div>
                       <div className="w-full h-2 bg-[var(--ux-surface-3)] rounded-full overflow-hidden">
                         <div
-                          className="h-full bg-[var(--ux-accent)] rounded-full transition-[width] duration-500"
-                          style={{ width: `${data.continueLearning.progress}%` }}
+                          className="h-full bg-[var(--ux-accent)] rounded-full dash-progress-bar"
+                          style={{
+                            width: dataReady
+                              ? `${data.continueLearning.progress}%`
+                              : "0%",
+                          }}
                         />
                       </div>
                     </div>
@@ -369,10 +480,15 @@ export default function DashboardPage() {
 
           {/* CỘT PHẢI (4/12): NHIỆM VỤ HÔM NAY THU GỌN (#014) */}
           <section
-            className={`xl:col-span-4 dash-card rounded-2xl p-4 sm:p-5 flex flex-col u014 ${
+            className={`xl:col-span-4 dash-card dash-reveal rounded-2xl p-4 sm:p-5 flex flex-col u014 ${
               allTasksDone ? "is-all" : ""
             }`}
-            style={{ "--p": taskRatio.toFixed(3) } as React.CSSProperties}
+            style={
+              {
+                "--p": dataReady ? taskRatio.toFixed(3) : "0",
+                "--stagger": "80ms",
+              } as React.CSSProperties
+            }
           >
             <div className="flex items-center justify-between gap-3 mb-3">
               <div className="min-w-0">
@@ -420,7 +536,12 @@ export default function DashboardPage() {
                   return (
                     <div
                       key={tp.id || index}
-                      className={`u014-row ${isCompleted ? "is-done" : ""}`}
+                      className={`u014-row dash-item-reveal ${isCompleted ? "is-done" : ""}`}
+                      style={
+                        {
+                          "--stagger": `${130 + index * 55}ms`,
+                        } as React.CSSProperties
+                      }
                     >
                       <span className="u014-box" aria-hidden="true">
                         <svg viewBox="0 0 26 26">
@@ -487,7 +608,10 @@ export default function DashboardPage() {
         {/* ==================================== */}
         <div className="grid grid-cols-1 xl:grid-cols-12 gap-5 items-stretch">
           {/* CỘT TRÁI (7/12): VIDEO YÊU THÍCH */}
-          <section className="xl:col-span-7 dash-card rounded-2xl p-4 sm:p-5 flex flex-col">
+          <section
+            className="xl:col-span-7 dash-card dash-reveal rounded-2xl p-4 sm:p-5 flex flex-col"
+            style={{ "--stagger": "150ms" } as React.CSSProperties}
+          >
             <div className="flex items-center justify-between mb-3.5">
               <h2 className="text-sm font-semibold text-[var(--ux-ink)] flex items-center gap-2">
                 <Heart
@@ -504,18 +628,29 @@ export default function DashboardPage() {
             </div>
 
             {loadingFavorites ? (
-              <div className="flex-1 flex justify-center items-center min-h-[150px]">
-                <Loader2 className="w-5 h-5 animate-spin text-[var(--ux-accent)]" />
+              <div className="flex gap-3.5 overflow-hidden pb-2">
+                {[0, 1, 2].map((i) => (
+                  <div key={i} className="w-[210px] sm:w-[225px] shrink-0 space-y-2">
+                    <div className="w-full aspect-video rounded-xl dash-skeleton" />
+                    <div className="h-3.5 w-4/5 rounded dash-skeleton" />
+                    <div className="h-3 w-1/2 rounded dash-skeleton" />
+                  </div>
+                ))}
               </div>
             ) : favoriteVideos.length > 0 ? (
               <div
                 ref={favScrollRef}
                 className="flex gap-3.5 overflow-x-auto pb-2"
               >
-                {favoriteVideos.map((vid: any) => (
+                {favoriteVideos.map((vid: any, idx: number) => (
                   <div
                     key={vid.videoId}
-                    className="w-[210px] sm:w-[225px] shrink-0"
+                    className="w-[210px] sm:w-[225px] shrink-0 dash-item-reveal"
+                    style={
+                      {
+                        "--stagger": `${Math.min(idx, 8) * 55}ms`,
+                      } as React.CSSProperties
+                    }
                   >
                     <SpotlightVideoCard
                       title={vid.title}
@@ -540,7 +675,10 @@ export default function DashboardPage() {
           </section>
 
           {/* CỘT PHẢI (5/12): HOẠT ĐỘNG GẦN ĐÂY */}
-          <section className="xl:col-span-5 dash-card rounded-2xl p-4 sm:p-5 flex flex-col">
+          <section
+            className="xl:col-span-5 dash-card dash-reveal rounded-2xl p-4 sm:p-5 flex flex-col"
+            style={{ "--stagger": "210ms" } as React.CSSProperties}
+          >
             <h2 className="text-sm font-semibold text-[var(--ux-ink)] mb-3 flex items-center gap-2">
               <History
                 className="w-4 h-4 text-[var(--ux-ink-2)]"
@@ -551,13 +689,18 @@ export default function DashboardPage() {
 
             <div className="flex flex-col divide-y divide-[var(--ux-line)] flex-1">
               {data?.recentActivities && data.recentActivities.length > 0 ? (
-                data.recentActivities.slice(0, 4).map((act: any) => {
+                data.recentActivities.slice(0, 4).map((act: any, idx: number) => {
                   const config = activityUI[act.type] || activityUI["VIDEO"];
                   const Icon = config.icon;
                   return (
                     <div
                       key={act.id}
-                      className="flex items-center gap-3 py-2.5 first:pt-1 last:pb-1"
+                      className="dash-activity-row dash-item-reveal flex items-center gap-3 py-2.5 px-2 -mx-2 rounded-lg first:pt-2 last:pb-2"
+                      style={
+                        {
+                          "--stagger": `${240 + idx * 60}ms`,
+                        } as React.CSSProperties
+                      }
                     >
                       <div className="w-8 h-8 rounded-lg bg-[var(--ux-surface-2)] border border-[var(--ux-line)] text-[var(--ux-ink-2)] flex items-center justify-center shrink-0">
                         <Icon className="w-4 h-4" strokeWidth={1.75} />
@@ -594,7 +737,10 @@ export default function DashboardPage() {
         {/* ==================================== */}
         {/* HÀNG 3: DÀNH CHO BẠN (#050) FULL CHIỀU NGANG BÊN DƯỚI */}
         {/* ==================================== */}
-        <section className="dash-card rounded-2xl p-4 sm:p-5 flex flex-col">
+        <section
+          className="dash-card dash-reveal rounded-2xl p-4 sm:p-5 flex flex-col"
+          style={{ "--stagger": "270ms" } as React.CSSProperties}
+        >
           <div className="flex items-center justify-between mb-3.5">
             <h2 className="text-sm font-semibold text-[var(--ux-ink)] flex items-center gap-2">
               <Compass
@@ -611,18 +757,29 @@ export default function DashboardPage() {
           </div>
 
           {loadingRecommended ? (
-            <div className="flex-1 flex justify-center items-center min-h-[160px]">
-              <Loader2 className="w-6 h-6 animate-spin text-[var(--ux-accent)]" />
+            <div className="flex gap-4 overflow-hidden pb-2">
+              {[0, 1, 2, 3].map((i) => (
+                <div key={i} className="w-[240px] sm:w-[270px] lg:w-[290px] shrink-0 space-y-2.5">
+                  <div className="w-full aspect-video rounded-xl dash-skeleton" />
+                  <div className="h-3.5 w-5/6 rounded dash-skeleton" />
+                  <div className="h-3 w-1/2 rounded dash-skeleton" />
+                </div>
+              ))}
             </div>
           ) : recommendedVideos.length > 0 ? (
             <div
               ref={recScrollRef}
               className="flex gap-4 overflow-x-auto pb-2"
             >
-              {recommendedVideos.map((vid: any) => (
+              {recommendedVideos.map((vid: any, idx: number) => (
                 <div
                   key={vid.videoId}
-                  className="w-[240px] sm:w-[270px] lg:w-[290px] shrink-0"
+                  className="w-[240px] sm:w-[270px] lg:w-[290px] shrink-0 dash-item-reveal"
+                  style={
+                    {
+                      "--stagger": `${Math.min(idx, 8) * 55}ms`,
+                    } as React.CSSProperties
+                  }
                 >
                   <SpotlightVideoCard
                     title={vid.title}

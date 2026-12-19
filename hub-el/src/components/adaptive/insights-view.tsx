@@ -137,7 +137,7 @@ export function InsightsView() {
   return (
     <div className="min-h-[calc(100vh-64px)] bg-slate-50 dark:bg-[#050810] p-4 pb-24 md:p-6 lg:p-8">
       <div className="mx-auto w-full max-w-7xl space-y-6">
-        <div className={cn(card, "relative overflow-hidden p-6 lg:p-8")}>
+        <div className={cn(card, "ux-reveal relative overflow-hidden p-6 lg:p-8")} style={{ "--stagger": "0ms" } as React.CSSProperties}>
           <div className="pointer-events-none absolute right-0 top-0 h-64 w-64 rounded-full bg-blue-500/10 blur-[80px]" />
           <button type="button" onClick={() => router.back()} className="mb-4 flex items-center gap-1.5 text-sm font-bold text-slate-500 hover:text-blue-600 dark:text-slate-400 dark:hover:text-blue-400">
             <ArrowLeft size={16} /> Quay lại
@@ -150,8 +150,12 @@ export function InsightsView() {
           </p>
           {data && data.totals.topics > 0 && (
             <dl className="mt-6 grid grid-cols-2 gap-3 lg:grid-cols-4">
-              {tiles.map((t) => (
-                <div key={t.label} className="rounded-2xl border border-slate-200 bg-slate-50 p-4 dark:border-slate-700/50 dark:bg-black/30">
+              {tiles.map((t, idx) => (
+                <div
+                  key={t.label}
+                  className="ux-item-reveal rounded-2xl border border-slate-200 bg-slate-50 p-4 dark:border-slate-700/50 dark:bg-black/30"
+                  style={{ "--stagger": `${60 + idx * 55}ms` } as React.CSSProperties}
+                >
                   <dt className="text-xs font-bold uppercase tracking-widest text-slate-500 dark:text-slate-400">{t.label}</dt>
                   <dd className="mt-1 text-2xl font-black tabular-nums text-slate-900 dark:text-white">{t.value}</dd>
                 </div>
@@ -176,7 +180,7 @@ export function InsightsView() {
         {data && data.totals.topics > 0 && (
           <>
             <section aria-label="Số chủ đề theo trạng thái" className="grid grid-cols-2 gap-3 lg:grid-cols-4">
-              {STATUS_ORDER.map((key) => {
+              {STATUS_ORDER.map((key, idx) => {
                 const meta = STATUS_META[key];
                 const Icon = meta.icon;
                 const active = filterStatus === key;
@@ -191,7 +195,8 @@ export function InsightsView() {
                       setPage(1);
                       document.getElementById("insights-all-topics")?.scrollIntoView({ behavior: "smooth", block: "start" });
                     }}
-                    className={cn(card, "flex items-center gap-3 p-4 text-left transition-colors hover:bg-slate-50 dark:hover:bg-slate-800/60", active && "ring-2 ring-blue-500")}
+                    className={cn(card, "ux-item-reveal flex items-center gap-3 p-4 text-left transition-colors hover:bg-slate-50 dark:hover:bg-slate-800/60", active && "ring-2 ring-blue-500")}
+                    style={{ "--stagger": `${100 + idx * 55}ms` } as React.CSSProperties}
                   >
                     <span className="rounded-2xl p-2.5" style={{ backgroundColor: `${meta.color}1f` }}>
                       <Icon className="h-6 w-6" style={{ color: meta.color }} aria-hidden />
@@ -209,7 +214,7 @@ export function InsightsView() {
             <RecommendationsPanel enabled={authed} />
 
             <div className="grid gap-6 lg:grid-cols-2">
-              <section className={cn(card, "p-6")}>
+              <section className={cn(card, "ux-reveal p-6")} style={{ "--stagger": "180ms" } as React.CSSProperties}>
                 <SectionTitle icon={Target} title="Cần cải thiện" subtitle="Các chủ đề điểm thấp nhất. Bấm vào để xem tiến bộ." />
                 {data.weakest.length === 0 ? (
                   <p className="text-sm text-slate-500 dark:text-slate-400">Chưa có chủ đề nào cần cải thiện. Tiếp tục phát huy!</p>
@@ -221,7 +226,7 @@ export function InsightsView() {
                   </div>
                 )}
               </section>
-              <section className={cn(card, "p-6")}>
+              <section className={cn(card, "ux-reveal p-6")} style={{ "--stagger": "240ms" } as React.CSSProperties}>
                 <SectionTitle icon={Sparkles} title="Điểm mạnh" subtitle="Các chủ đề bạn đang làm tốt nhất." />
                 {data.strongest.length === 0 ? (
                   <p className="text-sm text-slate-500 dark:text-slate-400">Chưa có chủ đề nào đạt mức Đang học hoặc Nắm vững.</p>

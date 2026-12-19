@@ -242,7 +242,10 @@ export default function WikiManagerPage() {
 
       <div className="w-full mx-auto space-y-6">
         
-        <div className="flex flex-col md:flex-row md:items-end justify-between gap-4">
+        <div
+          className="ux-reveal flex flex-col md:flex-row md:items-end justify-between gap-4"
+          style={{ "--stagger": "0ms" } as React.CSSProperties}
+        >
           <div>
             <h1 className="text-2xl md:text-3xl font-black text-slate-900 dark:text-white uppercase tracking-wider flex items-center gap-3">
               <BookOpen className="text-blue-500" size={28} /> Quản lý Bài Học
@@ -260,7 +263,10 @@ export default function WikiManagerPage() {
           </div>
         </div>
         
-        <div className="flex flex-col sm:flex-row gap-4 items-start sm:items-center">
+        <div
+          className="ux-reveal flex flex-col sm:flex-row gap-4 items-start sm:items-center"
+          style={{ "--stagger": "70ms" } as React.CSSProperties}
+        >
           <div className="flex flex-wrap bg-white dark:bg-slate-800 p-1 rounded-xl shadow-sm border border-slate-200 dark:border-slate-700 w-fit">
             {[
               { id: 'ALL', label: 'Tất cả' },
@@ -294,7 +300,11 @@ export default function WikiManagerPage() {
         </div>
 
         {isLoading ? (
-          <div className="py-20 text-center text-slate-500 font-bold animate-pulse">Đang tải dữ liệu...</div>
+          <div className="grid grid-cols-[repeat(auto-fill,minmax(450px,1fr))] gap-4 md:gap-6">
+            {[0, 1, 2, 3].map((i) => (
+              <div key={i} className="h-44 rounded-2xl ux-skeleton" />
+            ))}
+          </div>
         ) : filteredCards.length === 0 ? (
           <div className="py-20 flex flex-col items-center justify-center text-slate-500">
             <Sparkles className="w-12 h-12 mb-3 opacity-20" />
@@ -302,8 +312,14 @@ export default function WikiManagerPage() {
           </div>
         ) : (
           <div className="grid grid-cols-[repeat(auto-fill,minmax(450px,1fr))] gap-4 md:gap-6">
-            {filteredCards.map((item) => (
-              <ManagerCardItem key={item.id} item={item} onViewAttempt={setViewingAttempt} />
+            {filteredCards.map((item, idx) => (
+              <div
+                key={item.id}
+                className="ux-item-reveal"
+                style={{ "--stagger": `${Math.min(idx, 10) * 55}ms` } as React.CSSProperties}
+              >
+                <ManagerCardItem item={item} onViewAttempt={setViewingAttempt} />
+              </div>
             ))}
           </div>
         )}

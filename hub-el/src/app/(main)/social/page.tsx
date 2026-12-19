@@ -686,7 +686,7 @@ export default function SocialChatPage() {
                 : "Không tìm thấy cuộc trò chuyện phù hợp."}
             </div>
           ) : (
-            filteredChatList.map((chat) => {
+            filteredChatList.map((chat, idx) => {
               const isSelected =
                 activeFriend?.id === chat.id &&
                 !!activeFriend?.isGroup === !!chat.isGroup;
@@ -695,8 +695,9 @@ export default function SocialChatPage() {
                   key={chat.isGroup ? `group_${chat.id}` : chat.id}
                   type="button"
                   onClick={() => setActiveFriend(chat)}
+                  style={{ "--stagger": `${Math.min(idx, 12) * 35}ms` } as React.CSSProperties}
                   className={cn(
-                    "w-full flex items-center gap-3 p-2.5 rounded-xl transition-colors border text-left",
+                    "ux-item-reveal w-full flex items-center gap-3 p-2.5 rounded-xl transition-colors border text-left",
                     isSelected
                       ? "bg-[var(--ux-accent-soft)] border-[var(--ux-accent)]/30"
                       : "border-transparent hover:bg-[var(--ux-surface-2)]"

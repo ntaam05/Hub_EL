@@ -1,6 +1,7 @@
 import { Sidebar } from "@/components/layout/sidebar";
 import { Header } from "@/components/layout/header";
 import { MobileNav } from "@/components/layout/mobile-nav";
+import { PageTransition } from "@/components/layout/PageTransition";
 
 export default function MainLayout({ children }: { children: React.ReactNode }) {
   return (
@@ -14,7 +15,7 @@ export default function MainLayout({ children }: { children: React.ReactNode }) 
 
         {/* Vùng nội dung*/}
         <main className="flex-1 overflow-y-auto overflow-x-hidden scroll-smooth relative">
-          {children}
+          <PageTransition>{children}</PageTransition>
         </main>
       </div>
 

@@ -137,7 +137,10 @@ export default function StorePage() {
         </div>
       )}
 
-      <div className="relative overflow-hidden rounded-[2rem] bg-blue-600 p-8 shadow-md flex flex-col items-center md:items-start text-center md:text-left border border-blue-500">
+      <div
+        className="ux-reveal relative overflow-hidden rounded-[2rem] bg-blue-600 p-8 shadow-md flex flex-col items-center md:items-start text-center md:text-left border border-blue-500"
+        style={{ "--stagger": "0ms" } as React.CSSProperties}
+      >
         <div className="absolute right-0 top-0 opacity-10 pointer-events-none translate-x-1/4 -translate-y-1/4">
           <Crown className="w-64 h-64 text-white" />
         </div>
@@ -155,7 +158,10 @@ export default function StorePage() {
         </div>
       </div>
 
-      <div className="flex justify-center md:justify-start">
+      <div
+        className="ux-reveal flex justify-center md:justify-start"
+        style={{ "--stagger": "70ms" } as React.CSSProperties}
+      >
         <div className="inline-flex p-1.5 bg-sky-100/60 dark:bg-slate-800/80 rounded-2xl overflow-x-auto w-full md:w-auto border border-sky-200/50 dark:border-transparent">
           <TabButton active={activeTab === 'VIP'} onClick={() => setActiveTab('VIP')} icon={<Crown size={16} />} text="Premium" activeColor="text-blue-600 dark:text-blue-400" />
           <TabButton active={activeTab === 'COIN'} onClick={() => setActiveTab('COIN')} icon={<Gem size={16} />} text="Mua Ngọc" activeColor="text-purple-600 dark:text-purple-400" />
@@ -194,7 +200,11 @@ export default function StorePage() {
               </div>
               <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
                 {CORE_VIP_FEATURES.map((f, i) => (
-                  <div key={i} className="flex items-center gap-3 text-[13px] font-bold text-sky-800 dark:text-slate-300 bg-white/60 dark:bg-slate-800/50 p-3 rounded-2xl">
+                  <div
+                    key={i}
+                    style={{ "--stagger": `${80 + i * 45}ms` } as React.CSSProperties}
+                    className="ux-item-reveal flex items-center gap-3 text-[13px] font-bold text-sky-800 dark:text-slate-300 bg-white/60 dark:bg-slate-800/50 p-3 rounded-2xl"
+                  >
                     <div className="p-1.5 bg-blue-100 dark:bg-blue-500/20 rounded-full shrink-0">
                       <Check size={14} className="text-blue-600 dark:text-blue-400" />
                     </div>

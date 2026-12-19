@@ -256,7 +256,94 @@
   display: none !important;
 }
 
+@keyframes pageTabEnter {
+  from {
+    opacity: 0;
+    transform: translate3d(0, 12px, 0) scale(0.994);
+  }
+  to {
+    opacity: 1;
+    transform: translate3d(0, 0, 0) scale(1);
+  }
+}
+
+@keyframes uxRevealUp {
+  from {
+    opacity: 0;
+    transform: translate3d(0, 16px, 0) scale(0.986);
+  }
+  to {
+    opacity: 1;
+    transform: translate3d(0, 0, 0) scale(1);
+  }
+}
+
+@keyframes uxItemReveal {
+  from {
+    opacity: 0;
+    transform: translate3d(0, 12px, 0) scale(0.98);
+  }
+  to {
+    opacity: 1;
+    transform: translate3d(0, 0, 0) scale(1);
+  }
+}
+
+@keyframes uxShimmer {
+  0% {
+    background-position: 200% 0;
+  }
+  100% {
+    background-position: -200% 0;
+  }
+}
+
+.page-tab-enter {
+  animation: pageTabEnter 0.36s cubic-bezier(0.22, 1, 0.36, 1) both;
+  will-change: transform, opacity;
+}
+
+.ux-reveal {
+  animation: uxRevealUp 0.5s cubic-bezier(0.22, 1, 0.36, 1) both;
+  animation-delay: var(--stagger, 0ms);
+  will-change: transform, opacity;
+}
+
+.ux-item-reveal {
+  animation: uxItemReveal 0.42s cubic-bezier(0.22, 1, 0.36, 1) both;
+  animation-delay: var(--stagger, 0ms);
+  will-change: transform, opacity;
+}
+
+.ux-skeleton {
+  background: linear-gradient(
+    90deg,
+    rgba(148, 163, 184, 0.14) 25%,
+    rgba(148, 163, 184, 0.28) 50%,
+    rgba(148, 163, 184, 0.14) 75%
+  );
+  background-size: 200% 100%;
+  animation: uxShimmer 1.6s ease-in-out infinite;
+}
+
+.dark .ux-skeleton {
+  background: linear-gradient(
+    90deg,
+    rgba(51, 65, 85, 0.35) 25%,
+    rgba(96, 165, 250, 0.18) 50%,
+    rgba(51, 65, 85, 0.35) 75%
+  );
+  background-size: 200% 100%;
+}
+
 @media (prefers-reduced-motion: reduce) {
+  .page-tab-enter,
+  .ux-reveal,
+  .ux-item-reveal,
+  .ux-skeleton {
+    animation: none !important;
+  }
+
   .ux,
   .ux *,
   .ux *::before,

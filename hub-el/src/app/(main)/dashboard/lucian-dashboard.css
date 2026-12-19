@@ -100,20 +100,124 @@
   }
 }
 
-/* Dashboard subtle entrance */
+/* Dashboard staggered data reveal & shimmer animations */
 @keyframes dashFadeRise {
   from {
     opacity: 0;
-    transform: translateY(8px);
+    transform: translate3d(0, 16px, 0) scale(0.986);
   }
   to {
     opacity: 1;
-    transform: translateY(0);
+    transform: translate3d(0, 0, 0) scale(1);
+  }
+}
+
+@keyframes dashItemReveal {
+  from {
+    opacity: 0;
+    transform: translate3d(0, 12px, 0) scale(0.98);
+  }
+  to {
+    opacity: 1;
+    transform: translate3d(0, 0, 0) scale(1);
+  }
+}
+
+@keyframes dashShimmer {
+  0% {
+    background-position: 200% 0;
+  }
+  100% {
+    background-position: -200% 0;
+  }
+}
+
+@keyframes dashProgressSheen {
+  0% {
+    transform: translateX(-120%);
+  }
+  100% {
+    transform: translateX(260%);
   }
 }
 
 .dash-enter {
-  animation: dashFadeRise 0.38s var(--ux-ease) both;
+  animation: dashFadeRise 0.36s cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+.dash-reveal {
+  animation: dashFadeRise 0.52s cubic-bezier(0.22, 1, 0.36, 1) both;
+  animation-delay: var(--stagger, 0ms);
+  will-change: transform, opacity;
+}
+
+.dash-item-reveal {
+  animation: dashItemReveal 0.44s cubic-bezier(0.22, 1, 0.36, 1) both;
+  animation-delay: var(--stagger, 0ms);
+  will-change: transform, opacity;
+}
+
+.dash-card,
+.dash-hero-card {
+  transition: border-color 0.25s var(--ux-ease), box-shadow 0.3s var(--ux-ease), transform 0.3s var(--ux-ease);
+}
+
+.dash-card:hover {
+  border-color: var(--ux-line-2);
+}
+
+.dark .dash-card:hover {
+  border-color: rgba(96, 165, 250, 0.28);
+}
+
+.dash-progress-bar {
+  position: relative;
+  overflow: hidden;
+  transition: width 0.9s cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.dash-progress-bar::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  width: 45%;
+  background: linear-gradient(
+    90deg,
+    transparent 0%,
+    rgba(255, 255, 255, 0.45) 50%,
+    transparent 100%
+  );
+  animation: dashProgressSheen 2.4s ease-in-out 0.6s infinite;
+}
+
+.dash-skeleton {
+  background: linear-gradient(
+    90deg,
+    rgba(148, 163, 184, 0.14) 25%,
+    rgba(148, 163, 184, 0.28) 50%,
+    rgba(148, 163, 184, 0.14) 75%
+  );
+  background-size: 200% 100%;
+  animation: dashShimmer 1.6s ease-in-out infinite;
+}
+
+.dark .dash-skeleton {
+  background: linear-gradient(
+    90deg,
+    rgba(51, 65, 85, 0.35) 25%,
+    rgba(96, 165, 250, 0.18) 50%,
+    rgba(51, 65, 85, 0.35) 75%
+  );
+  background-size: 200% 100%;
+}
+
+.dash-activity-row {
+  transition: background-color 0.2s var(--ux-ease), transform 0.2s var(--ux-ease);
+}
+
+.dash-activity-row:hover {
+  background-color: var(--ux-surface-2);
+  transform: translateX(3px);
 }
 
 /* =========================================================

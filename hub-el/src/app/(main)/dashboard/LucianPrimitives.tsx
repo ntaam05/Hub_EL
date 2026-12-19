@@ -2,8 +2,57 @@
 // Lucian UX/UI Prompt #050 · MIT License (c) 2026 Seokwoooo · https://lucianlabs.dev/uxui-prompt/#050
 "use client";
 
-import React, { useRef } from "react";
+import React, { useRef, useState, useEffect } from "react";
 import { Play } from "lucide-react";
+
+interface AnimatedNumberProps {
+  value: number;
+  duration?: number;
+  suffix?: string;
+}
+
+export function AnimatedNumber({
+  value,
+  duration = 700,
+  suffix = "",
+}: AnimatedNumberProps) {
+  const [display, setDisplay] = useState(0);
+
+  useEffect(() => {
+    const target = Number.isFinite(value) ? Math.round(value) : 0;
+    if (
+      typeof window !== "undefined" &&
+      window.matchMedia("(prefers-reduced-motion: reduce)").matches
+    ) {
+      setDisplay(target);
+      return;
+    }
+
+    let rafId = 0;
+    const startTime = performance.now();
+    const startVal = 0;
+
+    const tick = (now: number) => {
+      const elapsed = now - startTime;
+      const progress = Math.min(1, elapsed / duration);
+      const eased = 1 - Math.pow(1 - progress, 3);
+      setDisplay(Math.round(startVal + (target - startVal) * eased));
+      if (progress < 1) {
+        rafId = requestAnimationFrame(tick);
+      }
+    };
+
+    rafId = requestAnimationFrame(tick);
+    return () => cancelAnimationFrame(rafId);
+  }, [value, duration]);
+
+  return (
+    <>
+      {display}
+      {suffix}
+    </>
+  );
+}
 
 interface RollingActionButtonProps {
   label: string;
@@ -110,11 +159,11 @@ export function SpotlightVideoCard({
           <img
             src={thumbnailUrl}
             alt={title}
-            className="w-full h-full object-cover"
+            className="w-full h-full object-cover transition-transform duration-300 ease-out group-hover:scale-[1.04]"
           />
         )}
         <div className="absolute inset-0 bg-black/25 opacity-0 group-hover:opacity-100 transition-opacity duration-200 flex items-center justify-center">
-          <span className="w-9 h-9 rounded-full bg-black/65 text-white flex items-center justify-center">
+          <span className="w-9 h-9 rounded-full bg-black/65 text-white flex items-center justify-center scale-90 group-hover:scale-100 transition-transform duration-250 ease-out">
             <Play className="w-4 h-4 fill-current ml-0.5" />
           </span>
         </div>

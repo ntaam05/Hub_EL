@@ -259,7 +259,7 @@ const displayFriends = profileData.isProfileHidden
         </aside>
 
         {/* CỘT PHẢI (NỘI DUNG CHÍNH) */}
-        <main className="flex-1 w-full max-w-[800px] min-w-0">
+        <main className="ux-reveal flex-1 w-full max-w-[800px] min-w-0" style={{ "--stagger": "90ms" } as React.CSSProperties}>
           {profileData.isProfileHidden ? (
             
             // 🚨 GIAO DIỆN KHÓA TÀI KHOẢN (NẾU BỊ ẨN)
@@ -287,11 +287,12 @@ const displayFriends = profileData.isProfileHidden
               </div>
               
               <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 xl:grid-cols-5 gap-4">
-                {displayFriends.map((friend: any) => (
+                {displayFriends.map((friend: any, idx: number) => (
                   <div 
                     key={friend.id} 
                     onClick={() => router.push(`/profile/${friend.id}`)} 
-                    className="group flex flex-col items-center p-3 rounded-2xl bg-transparent hover:bg-white dark:hover:bg-[#0f172a] border border-transparent hover:border-slate-200 dark:hover:border-slate-700 hover:shadow-sm cursor-pointer transition-all"
+                    style={{ "--stagger": `${Math.min(idx, 12) * 45}ms` } as React.CSSProperties}
+                    className="ux-item-reveal group flex flex-col items-center p-3 rounded-2xl bg-transparent hover:bg-white dark:hover:bg-[#0f172a] border border-transparent hover:border-slate-200 dark:hover:border-slate-700 hover:shadow-sm cursor-pointer transition-all"
                   >
                     <div className="w-full aspect-square rounded-full overflow-hidden mb-3 border-2 border-slate-200 dark:border-slate-800 group-hover:border-cyan-500 transition-colors">
                       <SafeAvatar src={friend.avatar} name={friend.name} className="w-full h-full" />

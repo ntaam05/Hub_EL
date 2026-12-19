@@ -242,11 +242,28 @@ export default function HistoryQuizzPage() {
 
   if (loading) {
     return (
-      <div className="dash-bg-gradient flex flex-col items-center justify-center min-h-[70vh] gap-3">
-        <Loader2 className="w-8 h-8 animate-spin text-[var(--ux-accent)]" />
-        <p className="text-xs text-[var(--ux-ink-2)]">
-          Đang tải lịch sử luyện tập...
-        </p>
+      <div className="ux dash-bg-gradient relative min-h-screen w-full overflow-x-hidden">
+        <div className="relative z-10 w-full px-4 sm:px-6 pb-24 md:pb-8 pt-5 space-y-5">
+          <div className="dash-hero-card rounded-2xl p-5 sm:p-6 flex flex-col lg:flex-row justify-between gap-5">
+            <div className="flex items-start gap-3.5">
+              <div className="w-11 h-11 rounded-xl ux-skeleton shrink-0" />
+              <div className="space-y-2">
+                <div className="h-6 w-40 rounded-md ux-skeleton" />
+                <div className="h-4 w-72 max-w-full rounded-md ux-skeleton" />
+              </div>
+            </div>
+            <div className="h-14 w-60 rounded-xl ux-skeleton" />
+          </div>
+          <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 2xl:grid-cols-5 gap-4">
+            {[0, 1, 2, 3, 4].map((i) => (
+              <div key={i} className="dash-card rounded-2xl p-3 space-y-3">
+                <div className="w-full aspect-video rounded-xl ux-skeleton" />
+                <div className="h-4 w-4/5 rounded ux-skeleton" />
+                <div className="h-12 w-full rounded-xl ux-skeleton" />
+              </div>
+            ))}
+          </div>
+        </div>
       </div>
     );
   }
@@ -315,9 +332,12 @@ export default function HistoryQuizzPage() {
       </div>
 
       {/* Khung dữ liệu tràn đều 2 bên màn hình */}
-      <div className="relative z-10 w-full px-4 sm:px-6 pb-24 md:pb-8 pt-5 space-y-5 dash-enter">
+      <div className="relative z-10 w-full px-4 sm:px-6 pb-24 md:pb-8 pt-5 space-y-5">
         {/* HERO TỔNG QUAN GÓC LUYỆN TẬP */}
-        <section className="dash-hero-card rounded-2xl p-5 sm:p-6 flex flex-col lg:flex-row lg:items-center justify-between gap-5">
+        <section
+          className="dash-hero-card ux-reveal rounded-2xl p-5 sm:p-6 flex flex-col lg:flex-row lg:items-center justify-between gap-5"
+          style={{ "--stagger": "0ms" } as React.CSSProperties}
+        >
           <div className="flex items-start gap-3.5 min-w-0">
             <div className="w-11 h-11 rounded-xl bg-[var(--ux-accent-soft)] text-[var(--ux-accent)] flex items-center justify-center shrink-0">
               <Target className="w-5 h-5" strokeWidth={1.75} />
@@ -404,8 +424,16 @@ export default function HistoryQuizzPage() {
           </div>
         ) : (
           <div className="space-y-6">
-            {visibleEntries.map(([topic, items]) => (
-              <section key={topic} className="space-y-3.5">
+            {visibleEntries.map(([topic, items], topicIdx) => (
+              <section
+                key={topic}
+                className="space-y-3.5 ux-reveal"
+                style={
+                  {
+                    "--stagger": `${80 + Math.min(topicIdx, 4) * 70}ms`,
+                  } as React.CSSProperties
+                }
+              >
                 <div className="flex items-center justify-between border-b border-[var(--ux-line)] pb-2.5">
                   <div className="flex items-center gap-2.5">
                     <div className="w-7 h-7 rounded-lg bg-[var(--ux-accent-soft)] text-[var(--ux-accent)] flex items-center justify-center">
@@ -421,12 +449,21 @@ export default function HistoryQuizzPage() {
                 </div>
 
                 <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 2xl:grid-cols-5 gap-4">
-                  {items.map((attempt: any) => (
-                    <SpotlightQuizCard
+                  {items.map((attempt: any, idx: number) => (
+                    <div
                       key={attempt.id}
-                      attempt={attempt}
-                      onClick={() => handleRetakeQuiz(attempt)}
-                    />
+                      className="ux-item-reveal"
+                      style={
+                        {
+                          "--stagger": `${Math.min(idx, 10) * 50}ms`,
+                        } as React.CSSProperties
+                      }
+                    >
+                      <SpotlightQuizCard
+                        attempt={attempt}
+                        onClick={() => handleRetakeQuiz(attempt)}
+                      />
+                    </div>
                   ))}
                 </div>
               </section>

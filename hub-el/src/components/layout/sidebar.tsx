@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, useRef, useEffect, useCallback, useMemo } from "react";
+import { useState, useRef, useEffect, useLayoutEffect, useCallback, useMemo } from "react";
 import Link from "next/link";
 import Image from "next/image";
 import { usePathname } from "next/navigation";
@@ -133,6 +133,65 @@ export function Sidebar() {
 
   const isWikiSectionActive = pathname.startsWith('/wiki-manager') || pathname.startsWith('/gacha') || pathname.startsWith('/vocabulary');
 
+  const navItems = useMemo(
+    () => (adaptiveEnabled ? [...mainMenuItems, ADAPTIVE_NAV_ITEM] : mainMenuItems),
+    [adaptiveEnabled]
+  );
+
+  const activeHref = useMemo(() => {
+    const matchedMain = navItems.find(
+      (item) => pathname === item.href || pathname.startsWith(item.href + "/")
+    );
+    if (matchedMain) return matchedMain.href;
+    if (pathname.startsWith("/wiki-manager")) return "/wiki-manager";
+    if (pathname.startsWith("/gacha")) return "/gacha";
+    if (pathname.startsWith("/vocabulary")) return "/vocabulary";
+    return null;
+  }, [navItems, pathname]);
+
+  const navRef = useRef<HTMLElement>(null);
+  const itemRefs = useRef<Record<string, HTMLAnchorElement | null>>({});
+  const [pillStyle, setPillStyle] = useState<{
+    top: number;
+    height: number;
+    visible: boolean;
+    ready: boolean;
+  }>({ top: 0, height: 44, visible: false, ready: false });
+
+  const updatePillPosition = useCallback(() => {
+    const nav = navRef.current;
+    const el = activeHref ? itemRefs.current[activeHref] : null;
+    if (!nav || !el) {
+      setPillStyle((prev) => ({ ...prev, visible: false }));
+      return;
+    }
+    const navRect = nav.getBoundingClientRect();
+    const elRect = el.getBoundingClientRect();
+    const top = elRect.top - navRect.top + nav.scrollTop;
+    const height = elRect.height;
+
+    setPillStyle((prev) => ({
+      top,
+      height,
+      visible: true,
+      ready: prev.ready,
+    }));
+  }, [activeHref]);
+
+  useLayoutEffect(() => {
+    updatePillPosition();
+    const raf = requestAnimationFrame(() => {
+      updatePillPosition();
+      setPillStyle((prev) => (prev.ready ? prev : { ...prev, ready: true }));
+    });
+    return () => cancelAnimationFrame(raf);
+  }, [updatePillPosition, isCollapsed, isWikiSectionActive]);
+
+  useEffect(() => {
+    window.addEventListener("resize", updatePillPosition);
+    return () => window.removeEventListener("resize", updatePillPosition);
+  }, [updatePillPosition]);
+
   return (
     <>
       <aside className={cn(
@@ -146,30 +205,39 @@ export function Sidebar() {
         )}>
           <button 
             onClick={() => setIsCollapsed(!isCollapsed)} 
-            className="transition-colors p-1.5 rounded-lg text-slate-500 hover:text-blue-700 hover:bg-blue-50 dark:text-slate-400 dark:hover:text-white dark:hover:bg-slate-800" 
+            className="transition-all duration-200 active:scale-95 p-1.5 rounded-lg text-slate-500 hover:text-blue-700 hover:bg-blue-50 dark:text-slate-400 dark:hover:text-white dark:hover:bg-slate-800" 
           >
             <Menu className="w-6 h-6" />
           </button>
           {!isCollapsed && <ThemeTogglePill />}
         </div>
         
-        <nav className="flex-1 px-4 py-4 space-y-2 overflow-y-auto scrollbar-hide">
-          {(adaptiveEnabled ? [...mainMenuItems, ADAPTIVE_NAV_ITEM] : mainMenuItems).map(({ icon: Icon, label, href }) => {
-            const isActive = pathname === href || pathname.startsWith(href + '/');
+        <nav ref={navRef} className="flex-1 px-4 py-4 space-y-2 overflow-y-auto scrollbar-hide relative">
+          {navItems.map(({ icon: Icon, label, href }) => {
+            const isActive = activeHref === href;
             return (
               <Link
                 key={href}
                 href={href}
+                ref={(el) => {
+                  itemRefs.current[href] = el;
+                }}
                 title={isCollapsed ? label : ""}
                 className={cn(
-                  "w-full flex items-center gap-3 py-3 rounded-xl transition-all font-semibold",
+                  "group relative z-10 w-full flex items-center gap-3 py-3 rounded-xl transition-all duration-200 font-semibold active:scale-[0.98]",
                   isCollapsed ? "justify-center px-0" : "px-3",
                   isActive
-                    ? "bg-blue-600/10 text-blue-700 dark:text-blue-400"
-                    : "text-slate-600 dark:text-slate-400 hover:bg-blue-50 hover:text-blue-700 dark:hover:bg-slate-800 dark:hover:text-slate-200"
+                    ? "text-blue-700 dark:text-blue-400"
+                    : "text-slate-600 dark:text-slate-400 hover:bg-blue-50/75 hover:text-blue-700 dark:hover:bg-slate-800/75 dark:hover:text-slate-200",
+                  !isCollapsed && !isActive && "hover:translate-x-0.5"
                 )}
               >
-                <Icon className="w-5 h-5 shrink-0" />
+                <Icon
+                  className={cn(
+                    "w-5 h-5 shrink-0 transition-transform duration-200",
+                    isActive ? "scale-110" : "group-hover:scale-105"
+                  )}
+                />
                 {!isCollapsed && <span className="whitespace-nowrap">{label}</span>}
               </Link>
             )
@@ -180,52 +248,99 @@ export function Sidebar() {
           <div className="space-y-1 relative">
             <Link
               href="/wiki-manager"
+              ref={(el) => {
+                itemRefs.current["/wiki-manager"] = el;
+              }}
               title={isCollapsed ? "Ngoại ngữ với Wiki" : ""}
               className={cn(
-                "w-full flex items-center gap-3 py-3 rounded-xl transition-all font-semibold relative z-10",
+                "group relative z-10 w-full flex items-center gap-3 py-3 rounded-xl transition-all duration-200 font-semibold active:scale-[0.98]",
                 isCollapsed ? "justify-center px-0" : "px-3",
-                pathname.startsWith('/wiki-manager') 
-                  ? "bg-blue-600/10 text-blue-700 dark:text-blue-400"
-                  : "text-slate-600 dark:text-slate-400 hover:bg-blue-50 hover:text-blue-700 dark:hover:bg-slate-800 dark:hover:text-slate-200"
+                activeHref === "/wiki-manager"
+                  ? "text-blue-700 dark:text-blue-400"
+                  : "text-slate-600 dark:text-slate-400 hover:bg-blue-50/75 hover:text-blue-700 dark:hover:bg-slate-800/75 dark:hover:text-slate-200",
+                !isCollapsed && activeHref !== "/wiki-manager" && "hover:translate-x-0.5"
               )}
             >
-              <BookMarked className="w-5 h-5 shrink-0" />
+              <BookMarked
+                className={cn(
+                  "w-5 h-5 shrink-0 transition-transform duration-200",
+                  activeHref === "/wiki-manager" ? "scale-110" : "group-hover:scale-105"
+                )}
+              />
               {!isCollapsed && <span className="whitespace-nowrap">Ngoại ngữ với Wiki</span>}
             </Link>
 
             {isWikiSectionActive && (
-              <div className="space-y-1 animate-in slide-in-from-top-2 duration-300">
+              <div className="space-y-1 animate-in fade-in slide-in-from-top-2 duration-300">
                 <Link
                   href="/gacha"
+                  ref={(el) => {
+                    itemRefs.current["/gacha"] = el;
+                  }}
                   title={isCollapsed ? "Thẻ Wiki" : ""}
                   className={cn(
-                    "w-full flex items-center transition-all font-semibold rounded-xl",
+                    "group relative z-10 w-full flex items-center transition-all duration-200 font-semibold rounded-xl active:scale-[0.98]",
                     isCollapsed ? "justify-center px-0 py-3 gap-0 mt-2" : "pl-11 pr-3 py-2.5 gap-3 text-sm mt-1",
-                    pathname.startsWith('/gacha')
-                      ? "bg-blue-600/10 text-blue-700 dark:text-blue-400"
-                      : "text-slate-500 dark:text-slate-400 hover:bg-blue-50 hover:text-blue-700 dark:hover:bg-slate-800 dark:hover:text-slate-200"
+                    activeHref === "/gacha"
+                      ? "text-blue-700 dark:text-blue-400"
+                      : "text-slate-500 dark:text-slate-400 hover:bg-blue-50/75 hover:text-blue-700 dark:hover:bg-slate-800/75 dark:hover:text-slate-200",
+                    !isCollapsed && activeHref !== "/gacha" && "hover:translate-x-0.5"
                   )}
                 >
-                  <BrainCircuit className={cn("shrink-0", isCollapsed ? "w-5 h-5" : "w-4 h-4")} />
+                  <BrainCircuit
+                    className={cn(
+                      "shrink-0 transition-transform duration-200",
+                      isCollapsed ? "w-5 h-5" : "w-4 h-4",
+                      activeHref === "/gacha" ? "scale-110" : "group-hover:scale-105"
+                    )}
+                  />
                   {!isCollapsed && <span className="whitespace-nowrap">Thẻ Wiki</span>}
                 </Link>
 
                 <Link
                   href="/vocabulary"
+                  ref={(el) => {
+                    itemRefs.current["/vocabulary"] = el;
+                  }}
                   title={isCollapsed ? "Từ Vựng" : ""}
                   className={cn(
-                    "w-full flex items-center transition-all font-semibold rounded-xl",
+                    "group relative z-10 w-full flex items-center transition-all duration-200 font-semibold rounded-xl active:scale-[0.98]",
                     isCollapsed ? "justify-center px-0 py-3 gap-0 mt-2" : "pl-11 pr-3 py-2.5 gap-3 text-sm mt-1",
-                    pathname.startsWith('/vocabulary')
-                      ? "bg-blue-600/10 text-blue-700 dark:text-blue-400"
-                      : "text-slate-500 dark:text-slate-400 hover:bg-blue-50 hover:text-blue-700 dark:hover:bg-slate-800 dark:hover:text-slate-200"
+                    activeHref === "/vocabulary"
+                      ? "text-blue-700 dark:text-blue-400"
+                      : "text-slate-500 dark:text-slate-400 hover:bg-blue-50/75 hover:text-blue-700 dark:hover:bg-slate-800/75 dark:hover:text-slate-200",
+                    !isCollapsed && activeHref !== "/vocabulary" && "hover:translate-x-0.5"
                   )}
                 >
-                  <Library className={cn("shrink-0", isCollapsed ? "w-5 h-5" : "w-4 h-4")} />
+                  <Library
+                    className={cn(
+                      "shrink-0 transition-transform duration-200",
+                      isCollapsed ? "w-5 h-5" : "w-4 h-4",
+                      activeHref === "/vocabulary" ? "scale-110" : "group-hover:scale-105"
+                    )}
+                  />
                   {!isCollapsed && <span className="whitespace-nowrap">Từ Vựng</span>}
                 </Link>
               </div>
             )}
+          </div>
+
+          {/* Sliding Active Pill Indicator */}
+          <div
+            aria-hidden="true"
+            className={cn(
+              "pointer-events-none absolute top-0 left-4 right-4 !mt-0 rounded-xl bg-blue-600/10 dark:bg-blue-500/15 border border-blue-500/20 dark:border-blue-400/20 shadow-[0_4px_16px_-6px_rgba(37,99,235,0.28)] z-0",
+              pillStyle.ready
+                ? "transition-[transform,height,opacity] duration-350 ease-[cubic-bezier(0.34,1.28,0.64,1)]"
+                : ""
+            )}
+            style={{
+              transform: `translate3d(0, ${pillStyle.top}px, 0)`,
+              height: `${pillStyle.height}px`,
+              opacity: pillStyle.visible ? 1 : 0,
+            }}
+          >
+            <span className="absolute left-0 top-1/2 -translate-y-1/2 w-[3.5px] h-5 rounded-r-full bg-blue-600 dark:bg-blue-400 shadow-[0_0_10px_rgba(59,130,246,0.6)]" />
           </div>
         </nav>
 
