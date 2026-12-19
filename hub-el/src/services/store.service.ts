@@ -1,5 +1,6 @@
 // src/services/store.service.ts
 import { prisma } from "@/lib/prisma";
+import { createNotificationSafely, NOTIFICATION_CATEGORY } from "@/services/notification.service";
 import crypto from "crypto";
 import { getMaxEnergy } from "@/lib/leveling";
 
@@ -245,6 +246,26 @@ export async function exchangeResourcesService(
       });
     }
 
+    if (result.success && result.data) {
+      const label =
+        result.data.rewardField === "aiTokens"
+          ? `+${result.data.reward} Năng lượng`
+          : result.data.rewardField === "freeCoins"
+            ? `+${result.data.reward} Xu Gacha`
+            : result.data.rewardField === "streakFreezes"
+              ? `+${result.data.reward} Băng bảo vệ chuỗi`
+              : `+${result.data.reward} vật phẩm`;
+      await createNotificationSafely({
+        userId,
+        category: NOTIFICATION_CATEGORY.STORE,
+        type: "STORE_EXCHANGE",
+        title: `Đổi vật phẩm thành công (${label})`,
+        message: result.message || `Bạn vừa đổi thành công ${label} tại Cửa hàng.`,
+        actionUrl: "/store",
+        metadata: { rewardField: result.data.rewardField, reward: result.data.reward },
+      });
+    }
+
     return result;
   } catch (error: any) {
     return { success: false, error: error.message || "Lỗi hệ thống khi giao dịch." };
@@ -465,7 +486,7 @@ async function claimAndFulfillOrder(
     };
   }
 
-  return prisma.$transaction(async (tx) => {
+  const txResult: MoMoOrderCheckResult = await prisma.$transaction(async (tx) => {
     const claim = await tx.order.updateMany({
       where: { id: order.id, status: "PENDING" },
       data: {
@@ -609,22 +630,39 @@ async function claimAndFulfillOrder(
       });
     }
 
-    return {
-      success: true,
-      status: 200,
-      fulfilledNow: true,
-      message: "Xác thực đơn hàng thành công! Tài khoản đã được nâng cấp.",
-      data: {
-        orderCode: order.orderCode,
-        status: "SUCCESS",
-        amount: order.amount,
-        type: order.type,
+      return {
+        success: true as const,
+        status: 200,
         fulfilledNow: true,
-        ...(coinsAdded !== undefined ? { coinsAdded } : {}),
-        updatedBalances,
-      },
-    };
-  });
+        message: "Xác thực đơn hàng thành công! Tài khoản đã được nâng cấp.",
+        data: {
+          orderCode: order.orderCode,
+          status: "SUCCESS",
+          amount: order.amount,
+          type: order.type,
+          fulfilledNow: true,
+          ...(coinsAdded !== undefined ? { coinsAdded } : {}),
+          updatedBalances,
+        },
+      };
+    });
+
+  if (txResult.success && txResult.fulfilledNow && txResult.data) {
+    const d = txResult.data;
+    const isProOrder = d.type === "PRO";
+    await createNotificationSafely({
+      userId: order.userId,
+      category: NOTIFICATION_CATEGORY.STORE,
+      type: isProOrder ? "STORE_PRO_ACTIVATED" : "STORE_PACKAGE_PURCHASED",
+      title: isProOrder ? "Kích hoạt gói PRO thành công!" : "Mua gói xu nạp thành công!",
+      message: isProOrder
+        ? `Đơn hàng ${d.orderCode} đã được xác nhận. Tài khoản của bạn đã nâng cấp PRO!`
+        : `Đơn hàng ${d.orderCode} thành công (+${d.coinsAdded ?? 0} Ngọc).`,
+      actionUrl: "/store",
+      metadata: { orderCode: d.orderCode, type: d.type, amount: d.amount },
+    });
+  }
+  return txResult;
 }
 
 export async function createMoMoPaymentService(

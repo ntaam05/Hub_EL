@@ -1,4 +1,5 @@
 import { prisma } from "@/lib/prisma";
+import { createNotificationSafely, NOTIFICATION_CATEGORY } from "@/services/notification.service";
 import { updateTaskProgressService as updateTaskProgressAction } from "@/services/video-actions.service";
 import { unlockAchievementCodesInTx } from "@/services/achievements.service";
 import { getVnTodayUtcDate } from "@/lib/vn-date";
@@ -464,6 +465,26 @@ export async function rollGachaService(
           await updateTaskProgressAction(userId, "SPEND_COIN", txResult.data.summary.coinsSpent);
         }
       } catch (_) {}
+
+      // Thông báo nếu người dùng roll ra thẻ hiếm / limit (SSR, UR, LR, MR)
+      const rareRolls = txResult.data.rolls.filter((r) =>
+        ["SSR", "UR", "LR", "MR"].includes(String(r.card.rarity || "").toUpperCase())
+      );
+      if (rareRolls.length > 0) {
+        const names = rareRolls
+          .slice(0, 3)
+          .map((r) => `[${r.card.rarity}] ${r.card.title}`)
+          .join(", ");
+        await createNotificationSafely({
+          userId,
+          category: NOTIFICATION_CATEGORY.STORE,
+          type: "GACHA_RARE_CARD",
+          title: `Chúc mừng quay trúng thẻ hiếm Wiki!`,
+          message: `Bạn vừa roll trúng ${rareRolls.length} thẻ hiếm: ${names}${rareRolls.length > 3 ? "..." : ""}.`,
+          actionUrl: "/wiki",
+          metadata: { count: rareRolls.length },
+        });
+      }
     }
 
     return txResult;

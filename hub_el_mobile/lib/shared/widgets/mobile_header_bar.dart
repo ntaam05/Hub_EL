@@ -3,7 +3,10 @@ import 'dart:ui';
 import 'package:flutter/material.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
+import '../../core/constants/api_endpoints.dart';
+import '../../core/network/api_result.dart';
 import '../../core/network/connectivity_service.dart';
+import '../../core/network/dio_client_provider.dart';
 import '../../core/theme/app_colors.dart';
 import '../../core/theme/app_spacing.dart';
 import '../../core/theme/app_text_styles.dart';
@@ -20,6 +23,7 @@ import '../../features/store/presentation/cubit/store_cubit.dart';
 import '../../features/store/presentation/cubit/store_state.dart';
 import '../../features/achievements/presentation/screens/achievements_screen.dart';
 import '../../features/adaptive/presentation/screens/adaptive_insights_screen.dart';
+import '../../features/notifications/presentation/screens/notifications_screen.dart';
 import '../../features/vocabulary/presentation/screens/vocabulary_screen.dart';
 import '../../features/profile/presentation/screens/profile_screen.dart';
 import 'resource_pill.dart';
@@ -54,6 +58,55 @@ class _MobileHeaderBarState extends State<MobileHeaderBar> {
   List<String> _searchHistory = [];
   List<String> _searchSuggestions = [];
   Timer? _suggestDebounce;
+  int _unreadNotifCount = 0;
+
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) _fetchUnreadNotifications();
+    });
+  }
+
+  Future<void> _fetchUnreadNotifications() async {
+    if (ConnectivityService.instance.isOffline.value) return;
+    try {
+      final dio = resolveDioClient(context);
+      final res = await dio.get<Map<String, dynamic>>(
+        ApiEndpoints.notifications,
+        queryParameters: {'limit': 1},
+        fromJson: (json) => Map<String, dynamic>.from(json as Map),
+      );
+      if (mounted && res is ApiSuccess<Map<String, dynamic>>) {
+        setState(() {
+          _unreadNotifCount = (res.data['unreadCount'] as num?)?.toInt() ?? 0;
+        });
+      }
+    } catch (_) {}
+  }
+
+  Future<void> _openNotificationsScreen(BuildContext context) async {
+    if (ConnectivityService.instance.isOffline.value) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text('Bạn đang ngoại tuyến. Thông báo cần kết nối Internet.'),
+          backgroundColor: AppColors.warning,
+          behavior: SnackBarBehavior.floating,
+        ),
+      );
+      return;
+    }
+    final remainingUnread = await Navigator.of(context).push<int>(
+      MaterialPageRoute(builder: (_) => const NotificationsScreen()),
+    );
+    if (mounted) {
+      if (remainingUnread != null) {
+        setState(() => _unreadNotifCount = remainingUnread);
+      } else {
+        _fetchUnreadNotifications();
+      }
+    }
+  }
 
   @override
   void dispose() {
@@ -266,6 +319,16 @@ class _MobileHeaderBarState extends State<MobileHeaderBar> {
                 AppSpacing.gapV12,
 
                 // Các tùy chọn danh mục
+                _buildMenuItem(
+                  icon: LucideIcons.bell,
+                  color: AppColors.error,
+                  title: _unreadNotifCount > 0 ? 'Thông Báo ($_unreadNotifCount mới)' : 'Thông Báo',
+                  isDark: isDark,
+                  onTap: () {
+                    Navigator.of(ctx).pop();
+                    _openNotificationsScreen(context);
+                  },
+                ),
                 _buildMenuItem(
                   icon: LucideIcons.trendingUp,
                   color: const Color(0xFF14B8A6),
@@ -688,6 +751,53 @@ class _MobileHeaderBarState extends State<MobileHeaderBar> {
                           }
                         }
                       },
+                    ),
+                    const SizedBox(width: 4),
+
+                    // Bell Notification Trigger
+                    GestureDetector(
+                      onTap: () => _openNotificationsScreen(context),
+                      child: Stack(
+                        clipBehavior: Clip.none,
+                        children: [
+                          Container(
+                            width: 30,
+                            height: 30,
+                            decoration: BoxDecoration(
+                              color: isDark ? Colors.white10 : Colors.grey.shade100,
+                              shape: BoxShape.circle,
+                            ),
+                            child: Icon(
+                              LucideIcons.bell,
+                              size: 15,
+                              color: isDark ? Colors.white : AppColors.lightTextPrimary,
+                            ),
+                          ),
+                          if (_unreadNotifCount > 0)
+                            Positioned(
+                              right: -2,
+                              top: -2,
+                              child: Container(
+                                padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 1),
+                                constraints: const BoxConstraints(minWidth: 15, minHeight: 15),
+                                decoration: const BoxDecoration(
+                                  color: AppColors.error,
+                                  shape: BoxShape.circle,
+                                ),
+                                child: Center(
+                                  child: Text(
+                                    _unreadNotifCount > 9 ? '9+' : '$_unreadNotifCount',
+                                    style: const TextStyle(
+                                      color: Colors.white,
+                                      fontSize: 9,
+                                      fontWeight: FontWeight.w900,
+                                    ),
+                                  ),
+                                ),
+                              ),
+                            ),
+                        ],
+                      ),
                     ),
                     const SizedBox(width: 5),
 

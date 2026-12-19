@@ -3,6 +3,7 @@
 import { requireAdminAction } from "@/lib/auth-guard";
 import { prisma } from "@/lib/prisma";
 import { revalidatePath } from "next/cache";
+import { createNotificationSafely, NOTIFICATION_CATEGORY } from "@/services/notification.service";
 
 // ==========================================
 // 1. QUẢN LÝ BÁO CÁO CỦA NGƯỜI DÙNG (REPORTS)
@@ -138,8 +139,45 @@ export async function resolveReportGroupAction(videoId: string, actionType: "BAN
         }
       }
 
-      return { rewardedCount };
+      const reporterIds = Array.from(
+        new Set(
+          pendingReports
+            .map((r) => r.reportedBy?.trim())
+            .filter((id): id is string => Boolean(id))
+        )
+      );
+      const sampleTitle = pendingReports[0]?.title || "Video";
+
+      return { rewardedCount, reporterIds, sampleTitle };
     });
+
+    if (result.reporterIds.length > 0) {
+      await Promise.all(
+        result.reporterIds.map((uid) =>
+          createNotificationSafely(
+            actionType === "BAN"
+              ? {
+                  userId: uid,
+                  category: NOTIFICATION_CATEGORY.REWARD,
+                  type: "REPORT_APPROVED",
+                  title: `Báo cáo video được duyệt (+${REPORT_BAN_REWARD_COINS} xu)`,
+                  message: `Cảm ơn bạn đã báo cáo "${result.sampleTitle}". Admin đã xác nhận vi phạm và thưởng bạn +${REPORT_BAN_REWARD_COINS} xu!`,
+                  actionUrl: "/dashboard",
+                  metadata: { videoId, rewardCoins: REPORT_BAN_REWARD_COINS },
+                }
+              : {
+                  userId: uid,
+                  category: NOTIFICATION_CATEGORY.SYSTEM,
+                  type: "REPORT_REJECTED",
+                  title: "Kết quả xử lý báo cáo video",
+                  message: `Admin đã xem xét báo cáo của bạn cho "${result.sampleTitle}" và xác định video không vi phạm.`,
+                  actionUrl: "/dashboard",
+                  metadata: { videoId },
+                }
+          )
+        )
+      );
+    }
 
     revalidatePath('/admin/moderation');
     return {

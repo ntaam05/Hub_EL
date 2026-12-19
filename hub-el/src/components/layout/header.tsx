@@ -16,6 +16,7 @@ import { ThemeTogglePill } from "./theme-toggle";
 import { StatsModal } from "../modals/stats-modal";
 import { cn } from "@/lib/utils";
 import LucianSearchBar from "./LucianSearchBar";
+import { NotificationBell } from "./NotificationBell";
 
 import { checkEducationalVideoAction, getSearchSuggestionsAction, validateSearchQueryAction } from '@/actions/video/video';
 import { computeHeaderDisplayMetrics } from '@/lib/energy-display';
@@ -394,6 +395,8 @@ export function Header() {
                       <ShoppingCart className="w-4 h-4" />
                       <span>Cửa hàng</span>
                     </Link>
+
+                    <NotificationBell />
                   </div>
 
                   <div className="lg:hidden flex items-center pl-0.5 sm:pl-1 md:border-l border-slate-200 dark:border-slate-700 relative" ref={mobileMenuRef}>

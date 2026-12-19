@@ -1,4 +1,5 @@
 import { prisma } from "@/lib/prisma";
+import { createNotificationSafely, NOTIFICATION_CATEGORY } from "@/services/notification.service";
 import { resolveDisplayAvatar } from "@/lib/avatar";
 import { sendEmail } from "@/lib/mail/mail";
 
@@ -380,6 +381,20 @@ export async function respondFriendRequestService(
       await prisma.friendship.update({
         where: { id: friendshipId },
         data: { status: "ACCEPTED" },
+      });
+
+      const accepter = await prisma.user.findUnique({
+        where: { id: friendship.userId2 },
+        select: { name: true, fullName: true, username: true },
+      });
+      const accepterName = accepter?.fullName || accepter?.name || accepter?.username || "Một người bạn";
+      await createNotificationSafely({
+        userId: friendship.userId1,
+        category: NOTIFICATION_CATEGORY.SOCIAL,
+        type: "FRIEND_ACCEPTED",
+        title: "Lời mời kết bạn được chấp nhận",
+        message: `${accepterName} đã chấp nhận lời mời kết bạn của bạn. Hãy bắt đầu trò chuyện ngay!`,
+        actionUrl: "/social",
       });
 
       return {

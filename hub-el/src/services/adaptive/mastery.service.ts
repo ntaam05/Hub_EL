@@ -1,4 +1,5 @@
 import { prisma } from "@/lib/prisma";
+import { createNotificationSafely, NOTIFICATION_CATEGORY } from "@/services/notification.service";
 import {
   applySession,
   createInitialState,
@@ -143,6 +144,30 @@ export async function recordLearningEvents(input: RecordLearningInput): Promise<
     // Tự động xóa cache AI Insight để nhận xét mới nhất phản ánh bài vừa làm
     await tx.adaptiveInsightCache.deleteMany({ where: { userId: input.userId } });
 
+    return changes;
+  }).then(async (changes) => {
+    const newlyMastered = changes.filter(
+      (c) => c.statusBefore !== "MASTERED" && c.statusAfter === "MASTERED"
+    );
+    if (newlyMastered.length > 0) {
+      const topics = await prisma.knowledgeTopic.findMany({
+        where: { id: { in: newlyMastered.map((c) => c.topicId) } },
+        select: { id: true, name: true },
+      });
+      const nameById = new Map(topics.map((t) => [t.id, t.name]));
+      for (const c of newlyMastered) {
+        const name = nameById.get(c.topicId) || "Chủ đề";
+        await createNotificationSafely({
+          userId: input.userId,
+          category: NOTIFICATION_CATEGORY.LEARNING,
+          type: "TOPIC_MASTERED",
+          title: `Nắm vững chủ đề (${Math.round(c.scoreAfter)}%)!`,
+          message: `Chúc mừng bạn đã đạt mức Nắm vững cho "${name}" với tỉ lệ ${Math.round(c.scoreAfter)}%.`,
+          actionUrl: "/insights",
+          metadata: { topicId: c.topicId, score: c.scoreAfter },
+        });
+      }
+    }
     return changes;
   });
 }

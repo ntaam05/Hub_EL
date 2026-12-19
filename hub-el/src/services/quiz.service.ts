@@ -5,6 +5,7 @@ import { prisma } from "@/lib/prisma";
 import { applyExpAndRewardsInTx, getMaxEnergy } from "@/lib/leveling";
 import { generateQuizService, type QuizOptionKey } from "@/lib/quiz/gemini";
 import { recordQuizSessionLearningSafely } from "@/services/adaptive/quiz-session-learning.service";
+import { createNotificationSafely, NOTIFICATION_CATEGORY } from "@/services/notification.service";
 import { getVideoContext } from "@/lib/video/youtube";
 import {
   QUIZ_SESSION_MODE,
@@ -1090,6 +1091,32 @@ export async function finalizeAndSubmitQuizSessionService(input: {
         verifiedAnswers: payload.verifiedAnswers,
         defaultDifficulty: payload.defaultDifficulty,
       });
+    }
+
+    if (txResult.success && txResult.data) {
+      const d = txResult.data;
+      if (d.earnedCoins > 0 || d.earnedXP > 0) {
+        await createNotificationSafely({
+          userId: cleanUserId,
+          category: NOTIFICATION_CATEGORY.REWARD,
+          type: "QUIZ_REWARD",
+          title: `Hoàn thành bài Quiz (+${d.earnedCoins} xu)`,
+          message: `Bạn đạt ${d.correctCount}/${d.totalQuizzes} câu đúng và nhận được +${d.earnedCoins} xu, +${d.earnedXP} XP.`,
+          actionUrl: "/insights",
+          metadata: { earnedCoins: d.earnedCoins, earnedXP: d.earnedXP, score: d.correctCount, total: d.totalQuizzes },
+        });
+      }
+      if (d.hasLeveledUp) {
+        await createNotificationSafely({
+          userId: cleanUserId,
+          category: NOTIFICATION_CATEGORY.LEARNING,
+          type: "LEVEL_UP",
+          title: `Chúc mừng thăng cấp ${d.newLevel}!`,
+          message: `Bạn vừa đạt Cấp ${d.newLevel}. Tiếp tục duy trì phong độ học tập nhé!`,
+          actionUrl: "/dashboard",
+          metadata: { level: d.newLevel },
+        });
+      }
     }
 
     return txResult as ServiceResult<{

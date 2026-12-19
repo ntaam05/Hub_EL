@@ -146,6 +146,14 @@ abstract class ApiEndpoints {
   static const String adaptivePracticeSubmit = '/api/v1/adaptive/practice/submit';
   static const String adaptiveReviewSubmit = '/api/v1/adaptive/review';
 
+  // ==========================================
+  // 11. NOTIFICATION CENTER
+  // ==========================================
+  static const String notifications = '/api/v1/notifications';
+  static const String notificationsReadAll = '/api/v1/notifications/read-all';
+  static String notificationRead(int id) => '/api/v1/notifications/$id/read';
+  static String notificationDelete(int id) => '/api/v1/notifications/$id';
+
   // Legacy mappings for backward compatibility
   static const String updateProfile = '/api/v1/settings/profile';
   static const String updateSecurity = '/api/v1/settings/security';

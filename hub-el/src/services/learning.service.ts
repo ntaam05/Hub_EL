@@ -1,6 +1,7 @@
 import "server-only";
 
 import { prisma } from "@/lib/prisma";
+import { createNotificationSafely, NOTIFICATION_CATEGORY } from "@/services/notification.service";
 import { resolveDisplayAvatar } from "@/lib/avatar";
 import { applyFixedRewardsInTx } from "@/lib/leveling";
 import type { AuthoritativeUserStatsPatch } from "@/lib/user-sync-events";
@@ -626,6 +627,18 @@ export async function markVideoCompletedService(userId: string, youtubeStringId:
       };
     });
 
+    if (result.success && !result.alreadyCompleted && (result.coinsDelta > 0 || result.xpDelta > 0)) {
+      await createNotificationSafely({
+        userId,
+        category: NOTIFICATION_CATEGORY.REWARD,
+        type: "VIDEO_REWARD",
+        title: `Hoàn thành video (+${result.coinsDelta} xu)`,
+        message: `Bạn vừa hoàn thành bài học video và nhận +${result.coinsDelta} xu, +${result.xpDelta} XP.`,
+        actionUrl: `/watch/${youtubeStringId}`,
+        metadata: { coinsDelta: result.coinsDelta, xpDelta: result.xpDelta, youtubeId: youtubeStringId },
+      });
+    }
+
     return result;
   } catch {
     return { success: false as const, xpDelta: 0, coinsDelta: 0, userStats: null };
@@ -644,7 +657,8 @@ export async function claimDailyTaskRewardService(
       return { success: false, error: "Nhiệm vụ không hợp lệ hoặc chưa hoàn thành" };
     }
 
-    return await prisma.$transaction(async (tx) => {
+    let claimedTaskDesc: string | null = null;
+    const txRes: ClaimDailyTaskResult = await prisma.$transaction(async (tx) => {
       const progress = await tx.userTaskProgress.findUnique({
         where: { id: progressId },
         include: { task: true },
@@ -680,6 +694,7 @@ export async function claimDailyTaskRewardService(
         coinReason: `Nhận thưởng nhiệm vụ: ${progress.task.taskDesc}`,
       });
 
+      claimedTaskDesc = progress.task.taskDesc;
       return {
         success: true,
         xpDelta: progress.task.rewardXp,
@@ -687,6 +702,18 @@ export async function claimDailyTaskRewardService(
         userStats: rewardRes.userStats ?? null,
       };
     });
+
+    if (txRes.success && claimedTaskDesc) {
+      await createNotificationSafely({
+        userId,
+        category: NOTIFICATION_CATEGORY.REWARD,
+        type: "DAILY_TASK_REWARD",
+        title: `Nhận thưởng nhiệm vụ (+${txRes.coinsDelta ?? 0} xu)`,
+        message: `Hoàn thành "${claimedTaskDesc}" — nhận +${txRes.coinsDelta ?? 0} xu và +${txRes.xpDelta ?? 0} XP.`,
+        actionUrl: "/dashboard",
+      });
+    }
+    return txRes;
   } catch (error: unknown) {
     return { success: false, error: getErrorMessage(error) };
   }
