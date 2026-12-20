@@ -1,6 +1,7 @@
 // src/services/achievements.service.ts
 import type { Prisma } from "@prisma/client";
 import { prisma } from "@/lib/prisma";
+import { createNotificationSafely, NOTIFICATION_CATEGORY } from "@/services/notification.service";
 import { ACHIEVEMENT_LIST } from "@/config/achievements";
 import { applyAchievementRewardsInTx } from "@/lib/leveling";
 import { getVnTodayUtcDate } from "@/lib/vn-date";
@@ -129,6 +130,26 @@ export async function unlockAchievementCodesInTx(
       coinsBonus: totalCoinsBonus,
       energyBonus: totalEnergyBonus,
       unlockSummary: unlockedDetails.map((d) => d.id).join(", "),
+    });
+  }
+
+  if (unlockedDetails.length > 0) {
+    const titles = unlockedDetails.slice(0, 2).map((d) => d.title).join(", ");
+    const suffix = unlockedDetails.length > 2 ? ` và ${unlockedDetails.length - 2} huy hiệu khác` : "";
+    const rewardParts: string[] = [];
+    if (totalCoinsBonus > 0) rewardParts.push(`+${totalCoinsBonus} xu`);
+    if (totalXpBonus > 0) rewardParts.push(`+${totalXpBonus} XP`);
+    if (totalEnergyBonus > 0) rewardParts.push(`+${totalEnergyBonus} năng lượng`);
+    const rewardText = rewardParts.length > 0 ? ` (${rewardParts.join(", ")})` : "";
+    queueMicrotask(() => {
+      createNotificationSafely({
+        userId,
+        category: NOTIFICATION_CATEGORY.REWARD,
+        type: "ACHIEVEMENT_UNLOCKED",
+        title: `Mở khóa thành tựu mới!`,
+        message: `Chúc mừng bạn đã mở khóa: ${titles}${suffix}${rewardText}.`,
+        actionUrl: "/achievements",
+      }).catch(() => {});
     });
   }
 

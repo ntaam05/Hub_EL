@@ -481,7 +481,7 @@ export async function rollGachaService(
           type: "GACHA_RARE_CARD",
           title: `Chúc mừng quay trúng thẻ hiếm Wiki!`,
           message: `Bạn vừa roll trúng ${rareRolls.length} thẻ hiếm: ${names}${rareRolls.length > 3 ? "..." : ""}.`,
-          actionUrl: "/wiki",
+          actionUrl: "/wiki-manager",
           metadata: { count: rareRolls.length },
         });
       }

@@ -1,4 +1,5 @@
 import { prisma } from "@/lib/prisma";
+import { createNotificationSafely, NOTIFICATION_CATEGORY } from "@/services/notification.service";
 import { resolveDisplayAvatar } from "@/lib/avatar";
 import { isSafeChatImageUrl, validateImageDataUrl } from "@/lib/chat-upload";
 import {
@@ -432,6 +433,18 @@ export async function sendMessageService(
 
     if (!content.startsWith("[SYS:")) {
       updateTaskProgressService(senderId, "MESSAGE_SEND", 1).catch(() => {});
+    }
+
+    if (messageType === "WIKI_CARD" && isGiftCard && receiverId) {
+      const senderName = newMessage.sender?.name || "Một người bạn";
+      createNotificationSafely({
+        userId: receiverId,
+        category: NOTIFICATION_CATEGORY.SOCIAL,
+        type: "CHAT_WIKI_GIFT",
+        title: "Bạn nhận được quà tặng thẻ Wiki!",
+        message: `${senderName} vừa gửi tặng bạn một thẻ Wiki trong khung trò chuyện. Mở Chat để nhận ngay!`,
+        actionUrl: "/social",
+      }).catch(() => {});
     }
 
     return { success: true, data: newMessage };

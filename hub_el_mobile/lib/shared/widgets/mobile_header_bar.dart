@@ -24,6 +24,7 @@ import '../../features/store/presentation/cubit/store_state.dart';
 import '../../features/achievements/presentation/screens/achievements_screen.dart';
 import '../../features/adaptive/presentation/screens/adaptive_insights_screen.dart';
 import '../../features/notifications/presentation/screens/notifications_screen.dart';
+import '../../features/social/data/services/chat_socket_service.dart';
 import '../../features/vocabulary/presentation/screens/vocabulary_screen.dart';
 import '../../features/profile/presentation/screens/profile_screen.dart';
 import 'resource_pill.dart';
@@ -64,7 +65,16 @@ class _MobileHeaderBarState extends State<MobileHeaderBar> {
   void initState() {
     super.initState();
     WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (mounted) _fetchUnreadNotifications();
+      if (mounted) {
+        _fetchUnreadNotifications();
+        try {
+          context.read<ChatSocketService>().onNotificationNew((_) {
+            if (mounted) {
+              setState(() => _unreadNotifCount += 1);
+            }
+          });
+        } catch (_) {}
+      }
     });
   }
 

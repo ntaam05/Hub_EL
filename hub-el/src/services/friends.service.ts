@@ -264,6 +264,15 @@ export async function addFriendService(
       }
     }
 
+    await createNotificationSafely({
+      userId: target.id,
+      category: NOTIFICATION_CATEGORY.SOCIAL,
+      type: "FRIEND_REQUEST",
+      title: "Lời mời kết bạn mới",
+      message: `${sender?.name || "Một người bạn"} vừa gửi cho bạn lời mời kết bạn.`,
+      actionUrl: "/social",
+    });
+
     return {
       success: true,
       message: "Đã gửi lời mời kết bạn!",

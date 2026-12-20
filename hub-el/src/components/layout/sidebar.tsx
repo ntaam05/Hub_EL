@@ -173,8 +173,12 @@ export function Sidebar() {
       updatePillPosition();
       setPillStyle((prev) => (prev.ready ? prev : { ...prev, ready: true }));
     });
-    return () => cancelAnimationFrame(raf);
-  }, [updatePillPosition, isCollapsed, isWikiSectionActive]);
+    const t = setTimeout(updatePillPosition, 120);
+    return () => {
+      cancelAnimationFrame(raf);
+      clearTimeout(t);
+    };
+  }, [updatePillPosition, isCollapsed, isWikiSectionActive, adaptiveEnabled]);
 
   useEffect(() => {
     window.addEventListener("resize", updatePillPosition);

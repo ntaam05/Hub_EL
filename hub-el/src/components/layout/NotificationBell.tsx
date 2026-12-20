@@ -3,6 +3,8 @@
 import React, { useCallback, useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
+import { useSession } from "next-auth/react";
+import { io as socketIoClient } from "socket.io-client";
 import {
   Bell,
   CheckCheck,
@@ -80,6 +82,7 @@ export function formatRelativeTime(iso: string): string {
 
 export function NotificationBell() {
   const router = useRouter();
+  const { data: session } = useSession();
   const [open, setOpen] = useState(false);
   const [loading, setLoading] = useState(false);
   const [items, setItems] = useState<WebNotificationItem[]>([]);
@@ -115,6 +118,30 @@ export function NotificationBell() {
       window.removeEventListener("focus", onFocus);
     };
   }, [fetchNotifications]);
+
+  // Lắng nghe thông báo realtime qua Socket.IO
+  useEffect(() => {
+    const userId = session?.user?.id;
+    if (!userId) return;
+    const socket = socketIoClient({
+      path: "/socket.io",
+      transports: ["websocket", "polling"],
+    });
+    socket.on("connect", () => {
+      socket.emit("join_room", userId);
+    });
+    socket.on("notification:new", (incoming: WebNotificationItem) => {
+      if (!incoming || typeof incoming.id !== "number") return;
+      setItems((prev) => {
+        if (prev.some((n) => n.id === incoming.id)) return prev;
+        return [incoming, ...prev].slice(0, 12);
+      });
+      setUnreadCount((c) => c + 1);
+    });
+    return () => {
+      socket.disconnect();
+    };
+  }, [session?.user?.id]);
 
   useEffect(() => {
     const onClickOutside = (e: MouseEvent) => {

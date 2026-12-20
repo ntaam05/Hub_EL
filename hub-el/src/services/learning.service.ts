@@ -109,6 +109,18 @@ export async function getDashboardDataService(userId: string) {
         where: { userId: userId, assignedDate: { gte: startOfToday } },
         include: { task: true },
       });
+
+      // Thông báo hồi đầy năng lượng ngày mới (1 lần/ngày khi cấp phát nhiệm vụ ngày mới)
+      const maxEnergyToday = user?.isPro ? 125 : 50;
+      createNotificationSafely({
+        userId,
+        category: NOTIFICATION_CATEGORY.REWARD,
+        type: "ENERGY_FULL",
+        title: `Năng lượng đã hồi đầy (${maxEnergyToday}/${maxEnergyToday})!`,
+        message: `Năng lượng học tập hôm nay của bạn đã sẵn sàng. Bắt đầu xem video và tạo AI Quiz ngay nhé!`,
+        actionUrl: "/dashboard",
+        metadata: { maxEnergy: maxEnergyToday },
+      }).catch(() => {});
     }
 
     // ==========================================

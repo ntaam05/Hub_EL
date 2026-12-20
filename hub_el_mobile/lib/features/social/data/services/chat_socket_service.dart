@@ -13,6 +13,7 @@ class ChatSocketService {
   void Function(Map<String, dynamic> data)? _onReceiveMessageHandler;
   void Function(Map<String, dynamic> data)? _onProfileUpdatedHandler;
   void Function(Map<String, dynamic> data)? _onSessionKickedHandler;
+  void Function(Map<String, dynamic> data)? _onNotificationNewHandler;
 
   ChatSocketService({this.tokenStorage});
 
@@ -55,6 +56,22 @@ class ChatSocketService {
     socket.off('session_kicked');
     socket.on('session_kicked', (data) {
       debugPrint('⚠️ [Socket.IO] Nhận thông báo đăng nhập nơi khác: $data');
+      if (data is Map<String, dynamic>) {
+        handler(data);
+      } else if (data is Map) {
+        handler(Map<String, dynamic>.from(data));
+      } else {
+        handler({});
+      }
+    });
+  }
+
+  void _attachNotificationNewListener() {
+    final socket = _socket;
+    final handler = _onNotificationNewHandler;
+    if (socket == null || handler == null) return;
+    socket.off('notification:new');
+    socket.on('notification:new', (data) {
       if (data is Map<String, dynamic>) {
         handler(data);
       } else if (data is Map) {
@@ -114,6 +131,7 @@ class ChatSocketService {
     _attachReceiveMessageListener();
     _attachProfileUpdatedListener();
     _attachSessionKickedListener();
+    _attachNotificationNewListener();
 
     _socket!.connect();
   }
@@ -166,14 +184,22 @@ class ChatSocketService {
     _attachSessionKickedListener();
   }
 
+  /// Đăng ký hàm lắng nghe thông báo mới realtime
+  void onNotificationNew(void Function(Map<String, dynamic> data) onNotification) {
+    _onNotificationNewHandler = onNotification;
+    _attachNotificationNewListener();
+  }
+
   /// Ngắt kết nối socket
   void disconnect() {
     _socket?.off('receive_message');
     _socket?.off('profile_updated');
     _socket?.off('session_kicked');
+    _socket?.off('notification:new');
     _onReceiveMessageHandler = null;
     _onProfileUpdatedHandler = null;
     _onSessionKickedHandler = null;
+    _onNotificationNewHandler = null;
     _joinedGroupIds.clear();
     _socket?.disconnect();
     _socket?.dispose();

@@ -1,5 +1,6 @@
 // src/services/settings.service.ts
 import { prisma } from "@/lib/prisma";
+import { createNotificationSafely, NOTIFICATION_CATEGORY } from "@/services/notification.service";
 import { resolveDisplayAvatar } from "@/lib/avatar";
 import { revokeAllUserJwtTokens } from "@/lib/jwt-revocation";
 import bcrypt from "bcryptjs";
@@ -393,6 +394,15 @@ export async function changePasswordService(
     });
 
     await revokeAllUserJwtTokens(userId);
+
+    await createNotificationSafely({
+      userId,
+      category: NOTIFICATION_CATEGORY.SYSTEM,
+      type: "PASSWORD_CHANGED",
+      title: "Đổi mật khẩu thành công",
+      message: "Mật khẩu tài khoản Hub-EL của bạn vừa được cập nhật. Nếu không phải bạn thực hiện, hãy khôi phục ngay.",
+      actionUrl: "/settings",
+    });
 
     return {
       success: true,

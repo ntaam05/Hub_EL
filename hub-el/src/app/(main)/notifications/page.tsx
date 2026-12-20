@@ -1,7 +1,9 @@
 "use client";
 
 import React, { useCallback, useEffect, useState } from "react";
+import Link from "next/link";
 import { useRouter } from "next/navigation";
+import { useSession } from "next-auth/react";
 import {
   Bell,
   CheckCheck,
@@ -35,6 +37,7 @@ const TABS = [
 
 export default function NotificationsPage() {
   const router = useRouter();
+  const { status: sessionStatus } = useSession();
   const [category, setCategory] = useState<string>("ALL");
   const [unreadOnly, setUnreadOnly] = useState(false);
   const [page, setPage] = useState(1);
@@ -44,6 +47,7 @@ export default function NotificationsPage() {
   const [totalPages, setTotalPages] = useState(1);
 
   const loadData = useCallback(async () => {
+    if (sessionStatus !== "authenticated") return;
     setLoading(true);
     try {
       const params = new URLSearchParams({
@@ -66,11 +70,33 @@ export default function NotificationsPage() {
     } finally {
       setLoading(false);
     }
-  }, [category, unreadOnly, page]);
+  }, [sessionStatus, category, unreadOnly, page]);
 
   useEffect(() => {
-    loadData();
-  }, [loadData]);
+    if (sessionStatus === "authenticated") {
+      loadData();
+    } else if (sessionStatus === "unauthenticated") {
+      setLoading(false);
+    }
+  }, [sessionStatus, loadData]);
+
+  if (sessionStatus === "unauthenticated") {
+    return (
+      <div className="ux dash-bg-gradient relative min-h-screen w-full flex items-center justify-center p-6">
+        <div className="dash-card rounded-2xl p-8 text-center max-w-md space-y-3">
+          <Bell className="w-10 h-10 mx-auto text-[var(--ux-accent)]" />
+          <h1 className="text-lg font-bold text-[var(--ux-ink)]">Trung tâm thông báo</h1>
+          <p className="text-sm text-[var(--ux-ink-2)]">
+            Vui lòng{" "}
+            <Link href="/login" className="font-bold text-[var(--ux-accent)] underline">
+              đăng nhập
+            </Link>{" "}
+            để xem thông báo của bạn.
+          </p>
+        </div>
+      </div>
+    );
+  }
 
   const handleOpenItem = async (item: WebNotificationItem) => {
     if (!item.isRead) {
