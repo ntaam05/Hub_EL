@@ -345,9 +345,11 @@ app = Starlette(
 
 def main() -> None:
     host = os.environ.get("PRONUNCIADA_HOST", "127.0.0.1").strip()
-    if host not in ALLOWED_HOSTS:
+    allow_container = os.environ.get("PRONUNCIADA_ALLOW_CONTAINER_BIND", "").strip().lower() == "true"
+    allowed = set(ALLOWED_HOSTS) | ({"0.0.0.0"} if allow_container else set())
+    if host not in allowed:
         raise SystemExit(
-            f"Refusing non-loopback host {host!r}. Local Windows sidecar may bind only to 127.0.0.1."
+            f"Refusing non-loopback host {host!r}. Local sidecar may bind only to 127.0.0.1 unless PRONUNCIADA_ALLOW_CONTAINER_BIND=true."
         )
     port = int(os.environ.get("PRONUNCIADA_PORT", str(DEFAULT_PORT)))
     get_required_token()

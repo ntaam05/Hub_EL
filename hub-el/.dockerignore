@@ -1,0 +1,14 @@
+node_modules
+.next
+.env
+.env.*
+!.env.example
+.venv
+venv
+scripts/pronunciada-sidecar/.venv
+scripts/pronunciada-sidecar/venv
+.hubel-storage
+docs
+*.log
+.git
+.gitignore
