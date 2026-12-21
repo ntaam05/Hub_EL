@@ -3,6 +3,8 @@
 import React, { useState, useEffect, Suspense } from 'react';
 import { PlayCircle, Loader2, ShieldAlert, ListVideo, UserCircle } from 'lucide-react';
 import { useSearchParams, useRouter } from 'next/navigation';
+import { useSession } from 'next-auth/react';
+import { useAuthModal } from '@/components/auth/AuthModalContext';
 
 // IMPORT SERVER ACTION THAY VÌ DÙNG FETCH 8080
 import { searchAdvancedAction } from '@/actions/video/video'; 
@@ -11,6 +13,8 @@ function ExploreContent() {
   const searchParams = useSearchParams();
   const searchQuery = searchParams.get('q');
   const router = useRouter();
+  const { data: session } = useSession();
+  const { requireAuth } = useAuthModal();
 
   const [searchVideos, setSearchVideos] = useState<any[]>([]);
   const [nextPageToken, setNextPageToken] = useState<string | null>(null);
@@ -51,9 +55,19 @@ function ExploreContent() {
   }, [searchQuery]);
 
   const handleNavigate = (vid: any) => {
-    sessionStorage.setItem('routeState', JSON.stringify({ video: vid }));
-    if (vid.type === 'playlist') router.push(`/playlist/${vid.videoId}`);
-    else router.push(`/watch/${vid.videoId}`);
+    const targetPath =
+      vid.type === 'playlist' ? `/playlist/${vid.videoId}` : `/watch/${vid.videoId}`;
+    const routeState = JSON.stringify({ video: vid });
+    if (!session?.user) {
+      requireAuth({
+        notice: 'Đăng nhập để xem video và theo dõi tiến độ học tập.',
+        redirectTo: targetPath,
+        routeState,
+      });
+      return;
+    }
+    sessionStorage.setItem('routeState', routeState);
+    router.push(targetPath);
   };
 
   return (

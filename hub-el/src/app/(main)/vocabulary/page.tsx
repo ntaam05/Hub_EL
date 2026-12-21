@@ -16,6 +16,7 @@ import {
 } from "@/lib/pronunciation/phonetics";
 import { Library, Search, ArrowLeft, Volume2, BookOpen, Layers, X, Globe, ChevronDown, Check, Mic } from "lucide-react";
 import { cn } from "@/lib/utils";
+import { useAuthModal } from "@/components/auth/AuthModalContext";
 import "../dashboard/lucian-dashboard.css";
 
 const METEORS = [
@@ -213,6 +214,7 @@ export default function VocabularyPage() {
   const { data: session, status } = useSession();
   const user = session?.user as any;
   const router = useRouter();
+  const { openAuthModal } = useAuthModal();
 
   const [vocabs, setVocabs] = useState<any[]>([]);
   const [isLoading, setIsLoading] = useState(true);
@@ -415,8 +417,8 @@ export default function VocabularyPage() {
               <p className="font-bold text-lg text-slate-700 dark:text-slate-200">Vui lòng đăng nhập để xem kho từ vựng của bạn.</p>
               <button
                 type="button"
-                onClick={() => router.push("/login")}
-                className="mt-4 px-5 py-2.5 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white font-bold text-sm transition-colors"
+                onClick={() => openAuthModal({ mode: "login" })}
+                className="mt-4 px-5 py-2.5 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white font-bold text-sm transition-colors cursor-pointer"
               >
                 Đăng nhập
               </button>

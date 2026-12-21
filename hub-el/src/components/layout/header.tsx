@@ -17,6 +17,7 @@ import { StatsModal } from "../modals/stats-modal";
 import { cn } from "@/lib/utils";
 import LucianSearchBar from "./LucianSearchBar";
 import { NotificationBell } from "./NotificationBell";
+import { useAuthModal } from "@/components/auth/AuthModalContext";
 
 import { checkEducationalVideoAction, getSearchSuggestionsAction, validateSearchQueryAction } from '@/actions/video/video';
 import { computeHeaderDisplayMetrics } from '@/lib/energy-display';
@@ -36,6 +37,7 @@ const HubElLogo = ({ className }: { className?: string }) => (
 export function Header() {
   const { data: session, status } = useSession();
   const router = useRouter();
+  const { openAuthModal, requireAuth } = useAuthModal();
   
   const [cachedUser, setCachedUser] = useState<any>(session?.user || null);
   const sessionUserRef = useRef(session?.user);
@@ -194,6 +196,11 @@ export function Header() {
 
   const handlePlayLink = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (!session?.user?.id) {
+      requireAuth({ notice: "Đăng nhập để xem video từ link YouTube và tạo bài tập AI." });
+      setShowLinkInput(false);
+      return;
+    }
     if (!ytLink.trim()) return;
     const regExp = /^.*(youtu.be\/|v\/|u\/\w\/|embed\/|watch\?v=|&v=)([^#&?]*).*/;
     const match = ytLink.match(regExp);
@@ -435,7 +442,22 @@ export function Header() {
                   </div>
                 </>
               ) : (
-                <Link href="/login" className="px-5 py-2 bg-blue-600 hover:bg-blue-500 text-white rounded-full text-xs font-bold shadow-lg">Đăng nhập</Link>
+                <div className="flex items-center gap-1.5 sm:gap-2">
+                  <button
+                    type="button"
+                    onClick={() => openAuthModal({ mode: "register" })}
+                    className="hidden sm:inline-flex px-3.5 py-2 text-xs font-bold text-slate-600 dark:text-slate-300 hover:text-blue-600 dark:hover:text-blue-400 transition-colors cursor-pointer"
+                  >
+                    Đăng ký
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => openAuthModal({ mode: "login" })}
+                    className="px-4 sm:px-5 py-2 bg-blue-600 hover:bg-blue-500 text-white rounded-full text-xs font-bold shadow-lg transition-colors cursor-pointer"
+                  >
+                    Đăng nhập
+                  </button>
+                </div>
               )}
             </div>
           </div>

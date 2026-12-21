@@ -10,6 +10,7 @@ import { cn } from "@/lib/utils";
 import { WikiCard3D } from "@/components/ui/wiki-card-3d";
 import { USER_SYNC_EVENTS } from "@/lib/user-sync-events";
 import { CARD_STATUS_TOKENS, getCardRarityWeight } from "@/lib/card-theme";
+import { useAuthModal } from "@/components/auth/AuthModalContext";
 
 function ReviewHistoryModal({ attempt, onClose }: { attempt: any, onClose: () => void }) {
   if (!attempt) return null;
@@ -190,9 +191,10 @@ function ManagerCardItem({ item, onViewAttempt }: { item: any, onViewAttempt: (a
 }
 
 export default function WikiManagerPage() {
-  const { data: session } = useSession();
+  const { data: session, status } = useSession();
   const user = session?.user as any;
   const router = useRouter();
+  const { openAuthModal } = useAuthModal();
 
   const [inventory, setInventory] = useState<any[]>([]);
   const [filter, setFilter] = useState<'ALL' | 'STUDIED' | 'UNSTUDIED'>('ALL');
@@ -209,8 +211,15 @@ export default function WikiManagerPage() {
   };
 
   useEffect(() => {
-    fetchData();
-  }, [user?.id]);
+    if (status === "unauthenticated") {
+      setInventory([]);
+      setIsLoading(false);
+      return;
+    }
+    if (user?.id) {
+      fetchData();
+    }
+  }, [user?.id, status]);
 
   useEffect(() => {
     const handleInventoryUpdated = () => {
@@ -306,6 +315,20 @@ export default function WikiManagerPage() {
 
         {isLoading ? (
           <div className="py-20 text-center text-slate-500 font-bold animate-pulse">Đang tải dữ liệu...</div>
+        ) : status === "unauthenticated" ? (
+          <div className="py-20 flex flex-col items-center justify-center text-slate-500 text-center">
+            <BookOpen className="w-16 h-16 mb-4 opacity-20" />
+            <p className="font-bold text-lg text-slate-700 dark:text-slate-200">
+              Vui lòng đăng nhập để xem bài học Wiki của bạn.
+            </p>
+            <button
+              type="button"
+              onClick={() => openAuthModal({ mode: "login" })}
+              className="mt-4 px-5 py-2.5 rounded-xl bg-blue-600 hover:bg-blue-700 text-white font-bold text-sm transition-colors cursor-pointer"
+            >
+              Đăng nhập
+            </button>
+          </div>
         ) : filteredCards.length === 0 ? (
           <div className="py-20 flex flex-col items-center justify-center text-slate-500">
             <Sparkles className="w-12 h-12 mb-3 opacity-20" />

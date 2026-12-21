@@ -25,8 +25,12 @@ import {
   claimDailyTaskRewardAction,
   getFreshUserStatsAction,
 } from "@/actions/user/learning";
-import { getRecommendedDashboardVideosAction } from "@/actions/video/video";
+import {
+  getRecommendedDashboardVideosAction,
+  searchAdvancedAction,
+} from "@/actions/video/video";
 import { getFavoriteVideosAction } from "@/actions/video/favorite";
+import { useAuthModal } from "@/components/auth/AuthModalContext";
 import {
   AnimatedNumber,
   RollingActionButton,
@@ -79,8 +83,9 @@ const METEORS = [
 ];
 
 export default function DashboardPage() {
-  const { data: session } = useSession();
+  const { data: session, status } = useSession();
   const router = useRouter();
+  const { openAuthModal, requireAuth } = useAuthModal();
 
   const [data, setData] = useState<any>(null);
   const [loading, setLoading] = useState(true);
@@ -103,40 +108,71 @@ export default function DashboardPage() {
   const [dataReady, setDataReady] = useState(false);
 
   const hasFetched = useRef(false);
+  const hasFetchedGuest = useRef(false);
 
   useEffect(() => {
-    if (!loading && data) {
+    if (!loading && (data || status === "unauthenticated")) {
       const raf = requestAnimationFrame(() => setDataReady(true));
       return () => cancelAnimationFrame(raf);
     }
-  }, [loading, data]);
+  }, [loading, data, status]);
 
   useEffect(() => {
-    if (session?.user?.id && !hasFetched.current) {
-      hasFetched.current = true;
+    if (session?.user?.id) {
+      if (!hasFetched.current) {
+        hasFetched.current = true;
+        setLoading(true);
+        setLoadingRecommended(true);
+        setLoadingFavorites(true);
 
-      getDashboardDataAction().then((res) => {
-        if (res.success) setData(res.data);
-        setLoading(false);
-      });
+        getDashboardDataAction().then((res) => {
+          if (res.success) setData(res.data);
+          setLoading(false);
+        });
 
-      getFreshUserStatsAction().then((res) => {
-        if (res) setUserStats(res);
-      });
+        getFreshUserStatsAction().then((res) => {
+          if (res) setUserStats(res);
+        });
 
-      getRecommendedDashboardVideosAction(session.user.id).then((res) => {
-        if (res.success) setRecommendedVideos(res.data);
-        setLoadingRecommended(false);
-      });
+        getRecommendedDashboardVideosAction(session.user.id).then((res) => {
+          if (res.success) setRecommendedVideos(res.data);
+          setLoadingRecommended(false);
+        });
 
-      getFavoriteVideosAction(session.user.id).then((res) => {
-        if (res.success) setFavoriteVideos(res.data || []);
-        setLoadingFavorites(false);
-      });
-    } else if (session === null) {
+        getFavoriteVideosAction(session.user.id).then((res) => {
+          if (res.success) setFavoriteVideos(res.data || []);
+          setLoadingFavorites(false);
+        });
+      }
+    } else if (status === "unauthenticated") {
+      hasFetched.current = false;
+      setData(null);
+      setUserStats(null);
+      setFavoriteVideos([]);
       setLoading(false);
+      setLoadingFavorites(false);
+
+      if (!hasFetchedGuest.current) {
+        hasFetchedGuest.current = true;
+        setLoadingRecommended(true);
+        searchAdvancedAction({
+          keyword: "khóa học lập trình cơ bản",
+          minViews: 0,
+          minLikes: 0,
+          duration: "all",
+        })
+          .then((res) => {
+            if (res.success) {
+              setRecommendedVideos((res.data as any)?.items || []);
+            }
+            setLoadingRecommended(false);
+          })
+          .catch(() => {
+            setLoadingRecommended(false);
+          });
+      }
     }
-  }, [session?.user?.id]);
+  }, [session?.user?.id, status]);
 
   useEffect(() => {
     if (!session?.user?.id) return;
@@ -343,13 +379,7 @@ export default function DashboardPage() {
     );
   }
 
-  if (!session) {
-    return (
-      <div className="dash-bg-gradient p-8 text-center text-sm text-[var(--ux-ink-2)] min-h-[70vh]">
-        Vui lòng đăng nhập để xem Bảng điều khiển
-      </div>
-    );
-  }
+  const isGuest = !session?.user;
 
   const displayTasks = data?.dailyTasks || [];
   const completedTasksCount = displayTasks.filter(
@@ -361,11 +391,11 @@ export default function DashboardPage() {
   const allTasksDone =
     totalTasksCount > 0 && completedTasksCount === totalTasksCount;
 
-  const uStats = userStats || (session.user as any) || {};
+  const uStats = userStats || (session?.user as any) || {};
   const level = uStats.level || 1;
-  const displayAvatar = uStats.image || uStats.avatar || session.user?.image;
+  const displayAvatar = uStats.image || uStats.avatar || session?.user?.image;
   const displayName =
-    uStats.fullName || uStats.name || session.user?.name || "Học viên";
+    uStats.fullName || uStats.name || session?.user?.name || "Học viên";
 
   return (
     <div className="ux dash-bg-gradient relative min-h-full w-full overflow-x-hidden">
@@ -402,7 +432,11 @@ export default function DashboardPage() {
             {/* Thanh thông tin học viên gọn phía trên */}
             <div className="flex items-center justify-between gap-4 pb-4 border-b border-[var(--ux-line)]">
               <div className="flex items-center gap-3 min-w-0">
-                {displayAvatar ? (
+                {isGuest ? (
+                  <div className="w-10 h-10 rounded-full bg-[var(--ux-accent-soft)] text-[var(--ux-accent)] border border-[var(--ux-line-2)] flex items-center justify-center shrink-0">
+                    <Sparkles className="w-5 h-5" strokeWidth={1.75} />
+                  </div>
+                ) : displayAvatar ? (
                   <img
                     src={displayAvatar}
                     alt={displayName}
@@ -416,28 +450,54 @@ export default function DashboardPage() {
                 <div className="min-w-0">
                   <div className="flex items-center gap-2 flex-wrap">
                     <h1 className="text-base sm:text-lg font-semibold text-[var(--ux-ink)] truncate">
-                      {displayName}
+                      {isGuest ? "Chào mừng đến với Hub-EL" : displayName}
                     </h1>
-                    <span className="text-[11px] font-medium tabular-nums text-[var(--ux-accent)] bg-[var(--ux-accent-soft)] px-2 py-0.5 rounded-md">
-                      Cấp <AnimatedNumber value={level} duration={600} />
-                    </span>
+                    {!isGuest && (
+                      <span className="text-[11px] font-medium tabular-nums text-[var(--ux-accent)] bg-[var(--ux-accent-soft)] px-2 py-0.5 rounded-md">
+                        Cấp <AnimatedNumber value={level} duration={600} />
+                      </span>
+                    )}
                   </div>
                   <p className="text-xs text-[var(--ux-ink-3)] truncate">
-                    Bảng điều khiển học tập
+                    {isGuest
+                      ? "Khám phá video học tập cùng AI"
+                      : "Bảng điều khiển học tập"}
                   </p>
                 </div>
               </div>
 
-              <span className="hidden sm:inline-flex items-center gap-1.5 text-xs font-medium text-[var(--ux-ink-2)]">
-                <PlayCircle
-                  className="w-4 h-4 text-[var(--ux-accent)]"
-                  strokeWidth={1.75}
-                />
-                Tiếp tục học
-              </span>
+              {!isGuest && (
+                <span className="hidden sm:inline-flex items-center gap-1.5 text-xs font-medium text-[var(--ux-ink-2)]">
+                  <PlayCircle
+                    className="w-4 h-4 text-[var(--ux-accent)]"
+                    strokeWidth={1.75}
+                  />
+                  Tiếp tục học
+                </span>
+              )}
             </div>
 
-            {data?.continueLearning ? (
+            {isGuest ? (
+              <div className="flex-1 flex flex-col items-center justify-center text-center py-10 border border-dashed border-[var(--ux-line-2)] rounded-xl">
+                <PlayCircle
+                  className="w-8 h-8 text-[var(--ux-ink-3)] mb-2"
+                  strokeWidth={1.5}
+                />
+                <p className="text-base font-medium text-[var(--ux-ink)]">
+                  Chưa có bài học dở dang
+                </p>
+                <p className="text-xs text-[var(--ux-ink-3)] mt-1">
+                  <button
+                    type="button"
+                    onClick={() => openAuthModal({ mode: "login" })}
+                    className="underline underline-offset-2 text-[var(--ux-accent)] hover:opacity-80 cursor-pointer font-medium"
+                  >
+                    Đăng nhập
+                  </button>{" "}
+                  để lưu tiến độ học tập
+                </p>
+              </div>
+            ) : data?.continueLearning ? (
               <div className="flex flex-col md:flex-row gap-5 lg:gap-7 items-stretch md:items-center flex-1">
                 <div
                   onClick={() =>
@@ -564,7 +624,7 @@ export default function DashboardPage() {
                 </p>
               </div>
 
-              {totalTasksCount > 0 && (
+              {!isGuest && totalTasksCount > 0 && (
                 <div className="u014-ring" aria-hidden="true">
                   <svg viewBox="0 0 48 48">
                     <circle className="bg" cx="24" cy="24" r="20" />
@@ -582,7 +642,17 @@ export default function DashboardPage() {
               )}
             </div>
 
-            {displayTasks.length > 0 ? (
+            {isGuest ? (
+              <div className="flex-1 flex flex-col items-center justify-center p-5 border border-dashed border-[var(--ux-line-2)] rounded-xl text-center">
+                <Award
+                  className="w-5 h-5 text-[var(--ux-ink-3)] mb-1.5"
+                  strokeWidth={1.5}
+                />
+                <p className="text-xs text-[var(--ux-ink-2)]">
+                  Chưa có nhiệm vụ nào
+                </p>
+              </div>
+            ) : displayTasks.length > 0 ? (
               <div className="flex-1 flex flex-col gap-1.5">
                 {displayTasks.map((tp: any, index: number) => {
                   const task = tp.task || {};
@@ -685,7 +755,17 @@ export default function DashboardPage() {
               )}
             </div>
 
-            {loadingFavorites ? (
+            {isGuest ? (
+              <div className="flex-1 flex flex-col items-center justify-center min-h-[150px] border border-dashed border-[var(--ux-line-2)] rounded-xl text-center p-4">
+                <Heart
+                  className="w-5 h-5 text-[var(--ux-ink-3)] mb-1.5"
+                  strokeWidth={1.5}
+                />
+                <p className="text-xs text-[var(--ux-ink-2)]">
+                  Chưa có video yêu thích
+                </p>
+              </div>
+            ) : loadingFavorites ? (
               <div className="flex gap-3.5 overflow-hidden pb-2">
                 {[0, 1, 2].map((i) => (
                   <div key={i} className="w-[210px] sm:w-[225px] shrink-0 space-y-2">
@@ -746,7 +826,17 @@ export default function DashboardPage() {
             </h2>
 
             <div className="flex flex-col divide-y divide-[var(--ux-line)] flex-1">
-              {data?.recentActivities && data.recentActivities.length > 0 ? (
+              {isGuest ? (
+                <div className="flex-1 flex flex-col items-center justify-center py-8 text-center">
+                  <History
+                    className="w-5 h-5 text-[var(--ux-ink-3)] mb-1.5"
+                    strokeWidth={1.5}
+                  />
+                  <p className="text-xs text-[var(--ux-ink-2)]">
+                    Chưa có hoạt động nào
+                  </p>
+                </div>
+              ) : data?.recentActivities && data.recentActivities.length > 0 ? (
                 data.recentActivities.slice(0, 4).map((act: any, idx: number) => {
                   const config = activityUI[act.type] || activityUI["VIDEO"];
                   const Icon = config.icon;
@@ -844,10 +934,17 @@ export default function DashboardPage() {
                     channelTitle={vid.channelTitle}
                     thumbnailUrl={vid.thumbnailUrl}
                     onClick={() => {
-                      sessionStorage.setItem(
-                        "routeState",
-                        JSON.stringify({ video: vid })
-                      );
+                      const routeState = JSON.stringify({ video: vid });
+                      if (
+                        !requireAuth({
+                          notice: "Đăng nhập để xem video và theo dõi tiến độ học tập.",
+                          redirectTo: `/watch/${vid.videoId}`,
+                          routeState,
+                        })
+                      ) {
+                        return;
+                      }
+                      sessionStorage.setItem("routeState", routeState);
                       router.push(`/watch/${vid.videoId}`);
                     }}
                   />

@@ -24,25 +24,6 @@ export function ExchangeModal({ userId, onClose }: { userId: string, onClose: ()
   
   const [exchangeStep, setExchangeStep] = useState<'idle' | 'spinning' | 'revealed'>('idle');
   const [revealedCardConfig, setRevealedCardConfig] = useState<any>(null);
-  const [isSidebarCollapsed, setIsSidebarCollapsed] = useState(false);
-
-  // Workaround bug: Modal `fixed` có thể đè lên Sidebar gây vướng víu. 
-  // Dùng MutationObserver để bắt trạng thái đóng/mở của Sidebar và đẩy mép trái (left margin) của Modal ra cho khớp.
-  useEffect(() => {
-    const checkSidebar = () => {
-      const isCollapsed = document.documentElement.classList.contains("collapsed") || 
-                          document.body.classList.contains("sidebar-collapsed") ||
-                          document.querySelector('aside')?.classList.contains('w-20');
-      setIsSidebarCollapsed(Boolean(isCollapsed));
-    };
-    checkSidebar();
-    const observer = new MutationObserver(checkSidebar);
-    observer.observe(document.documentElement, { attributes: true, attributeFilter: ["class"] });
-    observer.observe(document.body, { attributes: true, attributeFilter: ["class"] });
-    const aside = document.querySelector('aside');
-    if (aside) observer.observe(aside, { attributes: true, attributeFilter: ["class"] });
-    return () => observer.disconnect();
-  }, []);
 
   const fetchData = useCallback(async () => {
     if (!userId) {
@@ -147,10 +128,7 @@ export function ExchangeModal({ userId, onClose }: { userId: string, onClose: ()
   };
 
   return (
-    <div className={cn(
-      "fixed top-20 right-0 bottom-0 z-[100] bg-slate-900/40 dark:bg-black/80 backdrop-blur-sm flex justify-center items-center p-4 sm:p-6 animate-in fade-in duration-200 transition-all duration-300 left-0",
-      isSidebarCollapsed ? "md:left-20" : "md:left-64"
-    )}>
+    <div className="absolute inset-0 z-50 bg-slate-900/40 dark:bg-black/80 backdrop-blur-sm flex justify-center items-center p-4 sm:p-6 animate-in fade-in duration-200">
       <style>{`
         @keyframes storeCardSpin { 0% { transform: scale(1) rotateY(0deg); opacity: 0; } 10% { opacity: 1; } 100% { transform: scale(1) rotateY(360deg); opacity: 1; } }
         @keyframes cardRevealScale { 0% { transform: scale(1.2); opacity: 0; } 10% { opacity: 1; } 100% { transform: scale(1); opacity: 1; } }
@@ -251,7 +229,7 @@ export function ExchangeModal({ userId, onClose }: { userId: string, onClose: ()
         </div>
 
         {exchangeStep !== 'idle' && (
-          <div className="fixed inset-0 z-[200] flex flex-col items-center justify-center pointer-events-none overflow-hidden">
+          <div className="absolute inset-0 z-[120] flex flex-col items-center justify-center pointer-events-none overflow-hidden">
             
             {exchangeStep === 'spinning' && (
               <div className="absolute top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2 w-[280px] h-[420px] shrink-0 bg-white rounded-2xl animate-[storeCardSpin_0.8s_ease-in_forwards]" style={{ transformStyle: 'preserve-3d', perspective: '1000px' }} />
