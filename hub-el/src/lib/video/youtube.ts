@@ -152,6 +152,139 @@ export async function advancedSearchAndRank(request: SearchRequest, pageToken?: 
   }
 }
 
+// 1B. TÌM KIẾM CHỈ VIDEO CHO GỢI Ý TRANG CHỦ (KHÔNG LẤY KÊNH / PLAYLIST)
+export async function searchRecommendedVideosOnly(
+  rawKeyword: string,
+  maxResults: number = 15
+): Promise<VideoDTO[]> {
+  const keyword = rawKeyword.toLowerCase().trim().replace(/\s+/g, " ").substring(0, 80);
+  if (!keyword || BLACKLIST_ACTIONS.some((action) => keyword.includes(action))) {
+    return [];
+  }
+
+  try {
+    const cacheKey = `REC_VID_${keyword}_V1`;
+    const cachedOpt = await prisma.youtubeSearchCache.findUnique({ where: { cacheKey } });
+    if (cachedOpt) {
+      const isStillValid = cachedOpt.lastUpdated.getTime() + 7 * 24 * 60 * 60 * 1000 > Date.now();
+      if (isStillValid) {
+        const parsed = JSON.parse(cachedOpt.responseJson);
+        if (Array.isArray(parsed)) return parsed;
+      }
+    }
+
+    const apiKey = getApiKey();
+    if (!apiKey) return [];
+
+    const searchUrl = new URL("https://www.googleapis.com/youtube/v3/search");
+    searchUrl.searchParams.set("part", "snippet");
+    searchUrl.searchParams.set("maxResults", String(Math.min(Math.max(maxResults, 8), 25)));
+    searchUrl.searchParams.set("type", "video");
+    searchUrl.searchParams.set("videoEmbeddable", "true");
+    searchUrl.searchParams.set("q", keyword);
+    searchUrl.searchParams.set("key", apiKey);
+
+    const searchHttpRes = await fetch(searchUrl.toString());
+    const searchRes = await searchHttpRes.json();
+    if (!searchHttpRes.ok || searchRes?.error) {
+      console.error("YouTube Rec Search error:", searchRes?.error?.message || searchHttpRes.status);
+      return [];
+    }
+
+    const candidateIds: string[] = [];
+    const seenIds = new Set<string>();
+    const eduPassSet = new Set<string>();
+
+    if (Array.isArray(searchRes.items)) {
+      for (const item of searchRes.items) {
+        const vidId = item?.id?.videoId;
+        const snippet = item?.snippet;
+        if (!vidId || !snippet || seenIds.has(vidId)) continue;
+
+        const titleLower = (snippet.title || "").toLowerCase();
+        const descLower = (snippet.description || "").toLowerCase();
+        if (BLACKLIST_ACTIONS.some((a) => titleLower.includes(a))) continue;
+
+        seenIds.add(vidId);
+        candidateIds.push(vidId);
+        if (WHITELIST_EDU_TERMS.some((term) => titleLower.includes(term) || descLower.includes(term))) {
+          eduPassSet.add(vidId);
+        }
+      }
+    }
+
+    if (candidateIds.length === 0) return [];
+
+    const detailUrl = new URL("https://www.googleapis.com/youtube/v3/videos");
+    detailUrl.searchParams.set("part", "snippet,statistics,contentDetails");
+    detailUrl.searchParams.set("id", candidateIds.join(","));
+    detailUrl.searchParams.set("key", getApiKey() || apiKey);
+
+    const detailHttpRes = await fetch(detailUrl.toString());
+    const detailRes = await detailHttpRes.json();
+    if (!detailHttpRes.ok || detailRes?.error || !Array.isArray(detailRes.items)) {
+      return [];
+    }
+
+    const strictEduVideos: VideoDTO[] = [];
+    const fallbackEduVideos: VideoDTO[] = [];
+
+    for (const item of detailRes.items) {
+      const snippet = item.snippet;
+      if (!snippet) continue;
+      const categoryId = String(snippet.categoryId || "");
+      const isEduCategory = categoryId === "27" || categoryId === "28" || categoryId === "26";
+      const hasEduTerm = eduPassSet.has(item.id);
+      if (!isEduCategory && !hasEduTerm) continue;
+
+      const views = item.statistics?.viewCount ? parseInt(item.statistics.viewCount, 10) : 0;
+      const dto: VideoDTO = {
+        videoId: item.id,
+        type: "video",
+        title: snippet.title,
+        channelTitle: snippet.channelTitle,
+        thumbnailUrl: snippet.thumbnails?.high?.url || snippet.thumbnails?.medium?.url || snippet.thumbnails?.default?.url || "",
+        viewCount: views,
+        score: calculateRelevance(keyword, (snippet.title || "").toLowerCase(), (snippet.description || "").toLowerCase()),
+      };
+
+      if (isEduCategory && hasEduTerm) {
+        strictEduVideos.push(dto);
+      } else {
+        fallbackEduVideos.push(dto);
+      }
+    }
+
+    const sortByQuality = (a: VideoDTO, b: VideoDTO) => {
+      const scoreDiff = (b.score || 0) - (a.score || 0);
+      if (Math.abs(scoreDiff) > 0.05) return scoreDiff;
+      return (b.viewCount || 0) - (a.viewCount || 0);
+    };
+
+    strictEduVideos.sort(sortByQuality);
+    fallbackEduVideos.sort(sortByQuality);
+
+    const finalVideos = [...strictEduVideos, ...fallbackEduVideos].slice(0, maxResults);
+
+    if (finalVideos.length > 0) {
+      try {
+        await prisma.youtubeSearchCache.upsert({
+          where: { cacheKey },
+          update: { responseJson: JSON.stringify(finalVideos), lastUpdated: new Date() },
+          create: { cacheKey, responseJson: JSON.stringify(finalVideos), lastUpdated: new Date() },
+        });
+      } catch (e: any) {
+        console.error("⚠️ Lỗi lưu Cache Rec Videos:", e.message);
+      }
+    }
+
+    return finalVideos;
+  } catch (error: any) {
+    console.error("Lỗi searchRecommendedVideosOnly:", error.message);
+    return [];
+  }
+}
+
 // 2. VIDEO LIÊN QUAN TỰ ĐỘNG BẰNG AI NLP
 export async function getRelatedVideos(videoId: string) {
   try {

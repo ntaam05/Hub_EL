@@ -1132,7 +1132,6 @@ export async function finishWikiStudyService(
 
         let newStreak = user?.currentStreak || 0;
         let newHighestStreak = user?.highestStreak || 0;
-        let freezes = user?.streakFreezes || 0;
         let updateStreakData: Record<string, unknown> = {};
 
         if (!lastStudy) {
@@ -1147,22 +1146,19 @@ export async function finishWikiStudyService(
             newStreak += 1;
             if (newStreak > newHighestStreak) newHighestStreak = newStreak;
             updateStreakData = { currentStreak: newStreak, highestStreak: newHighestStreak, lastStudyDate: now };
+            await tx.$executeRaw`
+              UPDATE users SET lostStreak = 0 WHERE id = ${userId} AND ISNULL(lostStreak, 0) > 0
+            `;
           } else if (diffDays > 1) {
-            if (freezes > 0) {
-              freezes -= 1;
-              newStreak += 1;
-              if (newStreak > newHighestStreak) newHighestStreak = newStreak;
-              updateStreakData = {
-                currentStreak: newStreak,
-                highestStreak: newHighestStreak,
-                streakFreezes: freezes,
-                lastStudyDate: now,
-              };
-            } else {
-              newStreak = 1;
-              updateStreakData = { currentStreak: 1, lastStudyDate: now };
+            if ((user?.currentStreak || 0) > 0) {
+              await tx.$executeRaw`
+                UPDATE users SET lostStreak = ${user!.currentStreak} WHERE id = ${userId}
+              `;
             }
+            newStreak = 1;
+            updateStreakData = { currentStreak: 1, lastStudyDate: now };
           } else {
+            // diffDays === 0 (bao gồm ngày vừa khôi phục streak): không tăng thêm streak trong ngày hôm đó
             updateStreakData = { lastStudyDate: now };
           }
         }

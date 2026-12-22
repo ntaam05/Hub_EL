@@ -19,11 +19,13 @@ import LucianSearchBar from "./LucianSearchBar";
 import { NotificationBell } from "./NotificationBell";
 
 import { checkEducationalVideoAction, getSearchSuggestionsAction, validateSearchQueryAction } from '@/actions/video/video';
+import { getStreakStatusAction, restoreStreakAction } from '@/actions/streak';
 import { computeHeaderDisplayMetrics } from '@/lib/energy-display';
 import {
   USER_SYNC_EVENTS,
   applyUserProfileUpdate,
   applyUserStatsUpdate,
+  dispatchAuthoritativeUserSync,
   type UserStatsUpdateDetail,
 } from '@/lib/user-sync-events';
 
@@ -246,6 +248,99 @@ export function Header() {
   const [showMobileMenu, setShowMobileMenu] = useState(false);
   const [showStatsModal, setShowStatsModal] = useState(false);
   const [showDesktopStreak, setShowDesktopStreak] = useState(false);
+  const [streakInfo, setStreakInfo] = useState<{
+    currentStreak: number;
+    lostStreak: number;
+    streakFreezes: number;
+    maxWeeklyFreezes: number;
+    canRestore: boolean;
+  } | null>(null);
+  const [isLoadingStreakInfo, setIsLoadingStreakInfo] = useState(false);
+  const [isRestoringStreak, setIsRestoringStreak] = useState(false);
+
+  const loadStreakInfo = useCallback(async () => {
+    if (!session?.user?.id) return;
+    setIsLoadingStreakInfo(true);
+    try {
+      const res = await getStreakStatusAction();
+      if (res.success && res.data) {
+        setStreakInfo({
+          currentStreak: res.data.currentStreak,
+          lostStreak: res.data.lostStreak,
+          streakFreezes: res.data.streakFreezes,
+          maxWeeklyFreezes: res.data.maxWeeklyFreezes,
+          canRestore: res.data.canRestore,
+        });
+        setCachedUser((prev: any) =>
+          prev
+            ? {
+                ...prev,
+                currentStreak: res.data.currentStreak,
+                streakFreezes: res.data.streakFreezes,
+                lastStudyDate: res.data.lastStudyDate,
+              }
+            : prev
+        );
+      }
+    } catch {
+      // ignore
+    } finally {
+      setIsLoadingStreakInfo(false);
+    }
+  }, [session?.user?.id]);
+
+  useEffect(() => {
+    if (showDesktopStreak) {
+      loadStreakInfo();
+    }
+  }, [showDesktopStreak, loadStreakInfo]);
+
+  const handleRestoreStreak = async () => {
+    if (isRestoringStreak) return;
+    setIsRestoringStreak(true);
+    try {
+      const res = await restoreStreakAction();
+      if (res.success && res.data) {
+        setStreakInfo({
+          currentStreak: res.data.currentStreak,
+          lostStreak: 0,
+          streakFreezes: res.data.streakFreezes,
+          maxWeeklyFreezes: res.data.maxWeeklyFreezes,
+          canRestore: false,
+        });
+        setCachedUser((prev: any) =>
+          prev
+            ? {
+                ...prev,
+                currentStreak: res.data.currentStreak,
+                highestStreak: res.data.highestStreak,
+                streakFreezes: res.data.streakFreezes,
+                lastStudyDate: res.data.lastStudyDate,
+              }
+            : prev
+        );
+        dispatchAuthoritativeUserSync({
+          profile: {
+            currentStreak: res.data.currentStreak,
+            highestStreak: res.data.highestStreak,
+            streakFreezes: res.data.streakFreezes,
+            lastStudyDate: res.data.lastStudyDate,
+          },
+        });
+        showNotification(
+          `Đã khôi phục chuỗi ${res.data.currentStreak} ngày! Hôm nay chuỗi giữ nguyên và sẽ tăng tiếp vào ngày mai.`,
+          "success",
+          "Khôi phục Streak thành công"
+        );
+      } else {
+        showNotification(res.error || "Không thể khôi phục streak.", "error", "Thông báo Streak");
+      }
+    } catch {
+      showNotification("Lỗi kết nối khi khôi phục streak.", "error", "Lỗi hệ thống");
+    } finally {
+      setIsRestoringStreak(false);
+    }
+  };
   
   const mobileMenuRef = useRef<HTMLDivElement>(null);
   const desktopStreakRef = useRef<HTMLDivElement>(null);
@@ -264,17 +359,86 @@ export function Header() {
     return () => document.removeEventListener("mousedown", handleClickOutside);
   }, [handleClickOutside]);
 
-  const StreakPopupContent = () => (
-    <div className="flex flex-col gap-1.5 p-0">
-      <div className="bg-blue-50/50 dark:bg-blue-500/10 border border-blue-100 dark:border-blue-500/20 rounded-[14px] p-2 flex items-center justify-between">
-        <div className="flex items-center gap-2">
-          <div className="bg-blue-500 w-8 h-8 rounded-lg flex items-center justify-center shadow-sm shrink-0"><Snowflake className="w-4 h-4 text-white" /></div>
-          <div className="flex flex-col text-left"><p className="text-[12px] font-bold text-slate-800 dark:text-white leading-none">Bảo vệ chuỗi</p></div>
+  const StreakPopupContent = () => {
+    const freezesCount = streakInfo?.streakFreezes ?? (user?.streakFreezes || 0);
+    const maxFreezes = streakInfo?.maxWeeklyFreezes ?? 2;
+    const lostStreak = streakInfo?.lostStreak ?? 0;
+    const canRestore = streakInfo?.canRestore ?? false;
+
+    return (
+      <div className="flex flex-col gap-2.5 p-1">
+        <div className="bg-blue-50/50 dark:bg-blue-500/10 border border-blue-100 dark:border-blue-500/20 rounded-[14px] p-2.5 flex items-center justify-between gap-2">
+          <div className="flex items-center gap-2 min-w-0">
+            <div className="bg-blue-500 w-8 h-8 rounded-lg flex items-center justify-center shadow-sm shrink-0">
+              <Snowflake className="w-4 h-4 text-white" />
+            </div>
+            <div className="flex flex-col text-left min-w-0">
+              <p className="text-[12px] font-bold text-slate-800 dark:text-white leading-tight">
+                Khôi phục chuỗi
+              </p>
+              <p className="text-[10px] text-slate-500 dark:text-slate-400 leading-tight mt-0.5">
+                Cấp lại 2 lượt lúc 0h Thứ 2
+              </p>
+            </div>
+          </div>
+          <span className="text-sm font-black text-blue-500 dark:text-blue-400 shrink-0">
+            {freezesCount}/{maxFreezes}
+          </span>
         </div>
-        <span className="text-sm font-black text-blue-500 dark:text-blue-400">{user?.streakFreezes || 0}/2</span>
+
+        {isLoadingStreakInfo ? (
+          <div className="flex items-center justify-center py-2 text-[11px] text-slate-400 gap-1.5">
+            <Loader2 className="w-3.5 h-3.5 animate-spin" /> Đang kiểm tra chuỗi...
+          </div>
+        ) : canRestore ? (
+          <div className="bg-orange-50/80 dark:bg-orange-500/10 border border-orange-200/80 dark:border-orange-500/30 rounded-[14px] p-2.5 space-y-2 text-left">
+            <p className="text-[11px] font-semibold text-orange-800 dark:text-orange-300 leading-snug">
+              Bạn vừa mất chuỗi <span className="font-black">{lostStreak} ngày</span>. Dùng 1 lượt để khôi phục lại đúng chuỗi cũ!
+            </p>
+            <button
+              type="button"
+              onClick={handleRestoreStreak}
+              disabled={isRestoringStreak}
+              className="w-full py-2 px-3 rounded-xl bg-gradient-to-r from-blue-600 to-indigo-600 hover:from-blue-700 hover:to-indigo-700 disabled:opacity-60 text-white text-xs font-bold shadow-sm transition-all flex items-center justify-center gap-1.5"
+            >
+              {isRestoringStreak ? (
+                <Loader2 className="w-3.5 h-3.5 animate-spin" />
+              ) : (
+                <Snowflake className="w-3.5 h-3.5" />
+              )}
+              Khôi phục chuỗi {lostStreak} ngày
+            </button>
+            <p className="text-[10px] text-slate-500 dark:text-slate-400 leading-snug">
+              Sau khi khôi phục, hôm nay chuỗi sẽ giữ nguyên và tăng tiếp từ ngày mai.
+            </p>
+          </div>
+        ) : lostStreak > 0 && freezesCount <= 0 ? (
+          <div className="space-y-1.5 text-left">
+            <button
+              type="button"
+              disabled
+              className="w-full py-2 px-3 rounded-xl bg-slate-100 dark:bg-slate-800 text-slate-400 dark:text-slate-500 text-xs font-bold cursor-not-allowed flex items-center justify-center gap-1.5"
+            >
+              <Snowflake className="w-3.5 h-3.5" />
+              Hết lượt khôi phục tuần này
+            </button>
+            <p className="text-[10px] text-slate-500 dark:text-slate-400 px-1 leading-snug">
+              Tối đa 2 lượt/tuần, hệ thống tự cấp lại vào 0h Thứ 2.
+            </p>
+          </div>
+        ) : (
+          <button
+            type="button"
+            disabled
+            className="w-full py-2 px-3 rounded-xl bg-slate-100 dark:bg-slate-800/80 text-slate-400 dark:text-slate-500 text-xs font-semibold cursor-not-allowed flex items-center justify-center gap-1.5"
+          >
+            <Snowflake className="w-3.5 h-3.5" />
+            Chưa có chuỗi bị mất để khôi phục
+          </button>
+        )}
       </div>
-    </div>
-  );
+    );
+  };
 
   return (
     <>
@@ -375,7 +539,7 @@ export function Header() {
                         </span>
                       </button>
                       {showDesktopStreak && (
-                        <div className="absolute top-full left-1/2 -translate-x-1/2 mt-4 w-[240px] bg-white dark:bg-[#1e1e24] rounded-[20px] shadow-2xl border dark:border-slate-800 p-2 z-50"><StreakPopupContent /></div>
+                        <div className="absolute top-full left-1/2 -translate-x-1/2 mt-4 w-[275px] bg-white dark:bg-[#1e1e24] rounded-[20px] shadow-2xl border dark:border-slate-800 p-2 z-50"><StreakPopupContent /></div>
                       )}
                     </div>
                     

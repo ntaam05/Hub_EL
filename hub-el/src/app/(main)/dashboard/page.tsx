@@ -800,13 +800,18 @@ export default function DashboardPage() {
           style={{ "--stagger": "270ms" } as React.CSSProperties}
         >
           <div className="flex items-center justify-between mb-3.5">
-            <h2 className="text-sm font-semibold text-[var(--ux-ink)] flex items-center gap-2">
-              <Compass
-                className="w-4 h-4 text-[var(--ux-accent)]"
-                strokeWidth={1.75}
-              />
-              Dành cho bạn
-            </h2>
+            <div>
+              <h2 className="text-sm font-semibold text-[var(--ux-ink)] flex items-center gap-2">
+                <Compass
+                  className="w-4 h-4 text-[var(--ux-accent)]"
+                  strokeWidth={1.75}
+                />
+                Dành cho bạn
+              </h2>
+              <p className="text-[11px] text-[var(--ux-ink-3)] mt-0.5">
+                Video gợi ý theo từ khóa tìm kiếm, lịch sử xem và sở thích của bạn
+              </p>
+            </div>
             {recommendedVideos.length > 4 && (
               <span className="text-[11px] text-[var(--ux-ink-3)]">
                 Lăn chuột để xem thêm
@@ -829,7 +834,9 @@ export default function DashboardPage() {
               ref={recScrollRef}
               className="flex gap-4 overflow-x-auto pb-2"
             >
-              {recommendedVideos.map((vid: any, idx: number) => (
+              {recommendedVideos
+                .filter((vid: any) => !vid?.type || vid.type === "video")
+                .map((vid: any, idx: number) => (
                 <div
                   key={vid.videoId}
                   className="w-[240px] sm:w-[270px] lg:w-[290px] shrink-0 dash-item-reveal"

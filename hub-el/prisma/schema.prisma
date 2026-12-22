@@ -57,10 +57,12 @@ model User {
   lastFreeGachaDate DateTime?                              // 🚨 THÊM DÒNG NÀY: Mốc thời gian quay Gacha Free gần nhất của tài khoản PRO
   
   // --- C. Hệ thống Streak (Hình ngọn lửa 🔥) ---
-  currentStreak    Int       @default(0)                   // Chuỗi ngày học liên tục hiện tại
-  highestStreak    Int       @default(0)                   // Kỷ lục chuỗi ngày học dài nhất từng đạt
-  lastStudyDate    DateTime?                               // Lưu mốc ngày học cuối cùng để tính đứt chuỗi
-  streakFreezes    Int       @default(0)                   // Số thẻ "Bảo vệ chuỗi" đang có trong túi đồ
+  currentStreak           Int       @default(0)            // Chuỗi ngày học liên tục hiện tại
+  highestStreak           Int       @default(0)            // Kỷ lục chuỗi ngày học dài nhất từng đạt
+  lostStreak              Int       @default(0)            // Chuỗi ngày gần nhất bị mất (dùng để khôi phục đúng số cũ)
+  lastStudyDate           DateTime?                        // Lưu mốc ngày học cuối cùng để tính đứt chuỗi
+  streakFreezes           Int       @default(2)            // Số lượt khôi phục chuỗi còn lại trong tuần (tối đa 2/tuần)
+  lastStreakFreezeResetAt DateTime?                        // Mốc lần gần nhất hệ thống cấp lại 2 lượt khôi phục (0h thứ 2)
 
   // --- D. Cài đặt hệ thống AI ---
   targetLanguage   String?   @default("en")                // Ngôn ngữ mục tiêu muốn học (en, ja, ko...)

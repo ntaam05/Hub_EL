@@ -1,6 +1,7 @@
 "use client";
 
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { createPortal } from "react-dom";
 import {
   AlertTriangle,
   Award,
@@ -214,6 +215,21 @@ export function PronunciationTrainerModal({
     if (typeof window !== "undefined" && "speechSynthesis" in window) {
       window.speechSynthesis.cancel();
     }
+  }, []);
+
+  // Lock background scroll (both body and main shell container) while modal is open
+  useEffect(() => {
+    const prevBodyOverflow = document.body.style.overflow;
+    const mainEl = document.querySelector("main") as HTMLElement | null;
+    const prevMainOverflow = mainEl ? mainEl.style.overflow : "";
+
+    document.body.style.overflow = "hidden";
+    if (mainEl) mainEl.style.overflow = "hidden";
+
+    return () => {
+      document.body.style.overflow = prevBodyOverflow;
+      if (mainEl) mainEl.style.overflow = prevMainOverflow;
+    };
   }, []);
 
   // Cleanup microphone stream, timers, object URLs, and pending requests on unmount
@@ -557,12 +573,17 @@ export function PronunciationTrainerModal({
     };
   }, [attemptHistory]);
 
-  return (
+  const modalContent = (
     <div
       className="fixed inset-0 z-[100] bg-slate-900/60 dark:bg-black/80 backdrop-blur-sm flex items-center justify-center p-3 sm:p-4 animate-in fade-in"
       role="dialog"
       aria-modal="true"
       aria-labelledby="pronunciation-trainer-title"
+      onClick={(e) => {
+        if (e.target === e.currentTarget) {
+          handleCloseModal();
+        }
+      }}
     >
       <div className="w-full max-w-2xl max-h-[calc(100dvh-2rem)] bg-white dark:bg-[#0f172a] border border-slate-200 dark:border-slate-800 rounded-2xl shadow-2xl flex flex-col overflow-hidden">
         {/* HEADER */}
@@ -1200,4 +1221,7 @@ export function PronunciationTrainerModal({
       </div>
     </div>
   );
+
+  if (typeof document === "undefined") return null;
+  return createPortal(modalContent, document.body);
 }

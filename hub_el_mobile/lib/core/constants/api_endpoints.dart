@@ -153,6 +153,7 @@ abstract class ApiEndpoints {
   static const String notificationsReadAll = '/api/v1/notifications/read-all';
   static String notificationRead(int id) => '/api/v1/notifications/$id/read';
   static String notificationDelete(int id) => '/api/v1/notifications/$id';
+  static const String streak = '/api/v1/streak';
 
   // Legacy mappings for backward compatibility
   static const String updateProfile = '/api/v1/settings/profile';

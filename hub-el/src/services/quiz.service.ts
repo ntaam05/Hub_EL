@@ -974,19 +974,32 @@ export async function finalizeAndSubmitQuizSessionService(input: {
           : 0;
 
         let newStreak = userRecord.currentStreak || 0;
-        let freezes = userRecord.streakFreezes || 0;
+        const freezes = userRecord.streakFreezes || 0;
+        let savedLostStreak: number | null = null;
+        let shouldClearLostStreak = false;
 
-        if (diffDays > 0 || !userRecord.lastStudyDate) {
-          if (diffDays === 1 || !userRecord.lastStudyDate) {
-            newStreak += 1;
-          } else if (diffDays > 1) {
-            if (freezes > 0) {
-              freezes -= 1;
-              newStreak += 1;
-            } else {
-              newStreak = 1;
-            }
+        if (!userRecord.lastStudyDate) {
+          newStreak = 1;
+        } else if (diffDays === 1) {
+          newStreak += 1;
+          shouldClearLostStreak = true;
+        } else if (diffDays > 1) {
+          // Không tự động trừ lượt khôi phục; lưu lại chuỗi cũ để user chủ động bấm "Khôi phục Streak"
+          if (userRecord.currentStreak > 0) {
+            savedLostStreak = userRecord.currentStreak;
           }
+          newStreak = 1;
+        }
+        // diffDays === 0 (bao gồm ngày vừa khôi phục streak): giữ nguyên currentStreak, không tăng thêm trong ngày hôm đó!
+
+        if (savedLostStreak !== null) {
+          await tx.$executeRaw`
+            UPDATE users SET lostStreak = ${savedLostStreak} WHERE id = ${cleanUserId}
+          `;
+        } else if (shouldClearLostStreak) {
+          await tx.$executeRaw`
+            UPDATE users SET lostStreak = 0 WHERE id = ${cleanUserId} AND ISNULL(lostStreak, 0) > 0
+          `;
         }
 
         const streakMultiplier = newStreak >= 3 ? 1.2 : 1;

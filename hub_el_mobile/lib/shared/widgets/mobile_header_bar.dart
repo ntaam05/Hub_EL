@@ -565,7 +565,7 @@ class _MobileHeaderBarState extends State<MobileHeaderBar> {
   Widget _buildStandardHeader(bool isDark) {
     return LayoutBuilder(
       builder: (context, constraints) {
-        final showBrandText = constraints.maxWidth >= 420;
+        final showBrandText = constraints.maxWidth >= 460;
 
         return Row(
           children: [
@@ -661,164 +661,173 @@ class _MobileHeaderBarState extends State<MobileHeaderBar> {
               ],
             ),
 
-            const Spacer(),
+            const SizedBox(width: 6),
 
-            // Cụm Resource Badges (Đồng bộ thời gian thực từ StoreCubit & User)
-            BlocBuilder<StoreCubit, StoreState>(
-              builder: (context, storeState) {
-                final balance = storeState.catalog?.balance;
-                final maxEnergy = balance?.maxEnergy ?? widget.user.maxEnergy;
-                final energyValue = balance != null ? '${balance.aiTokens}/$maxEnergy' : '${widget.user.aiTokens}/$maxEnergy';
-                final coinValue = balance != null ? '${balance.freeCoins}' : '${widget.user.freeCoins}';
-                final gemValue = balance != null ? '${balance.premiumCoins}' : '${widget.user.premiumCoins}';
+            // Cụm Resource Badges (cuộn ngang mượt nếu số dư lớn, không bao giờ bị tràn màn hình)
+            Expanded(
+              child: BlocBuilder<StoreCubit, StoreState>(
+                builder: (context, storeState) {
+                  final balance = storeState.catalog?.balance;
+                  final maxEnergy = balance?.maxEnergy ?? widget.user.maxEnergy;
+                  final energyValue = balance != null ? '${balance.aiTokens}/$maxEnergy' : '${widget.user.aiTokens}/$maxEnergy';
+                  final coinValue = balance != null ? '${balance.freeCoins}' : '${widget.user.freeCoins}';
+                  final gemValue = balance != null ? '${balance.premiumCoins}' : '${widget.user.premiumCoins}';
 
-                return Row(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    ResourcePill(
-                      type: ResourcePillType.streak,
-                      value: '${widget.user.currentStreak}',
-                      isActive: widget.user.isStudiedToday,
-                      onTap: () {
-                        // Kích hoạt đồng bộ trạng thái mới nhất từ server
-                        context.read<AuthBloc>().add(const AuthUserRefreshed());
-                        StreakDialog.show(
-                          context,
-                          streak: widget.user.currentStreak,
-                          streakFreezes: widget.user.streakFreezes,
-                          isStudiedToday: widget.user.isStudiedToday,
-                        );
-                      },
-                    ),
-                    const SizedBox(width: 3),
-                    ResourcePill(
-                      type: ResourcePillType.energy,
-                      value: energyValue,
-                      onTap: () async {
-                        await Navigator.of(context).push(
-                          MaterialPageRoute(
-                            builder: (_) => const StoreScreen(initialTab: StoreTab.exchange),
-                          ),
-                        );
-                        if (context.mounted) {
-                          final currentBalance = context.read<StoreCubit>().state.catalog?.balance;
-                          if (currentBalance != null) {
-                            context.read<AuthBloc>().add(AuthUserBalanceUpdated(
-                              freeCoins: currentBalance.freeCoins,
-                              aiTokens: currentBalance.aiTokens,
-                              premiumCoins: currentBalance.premiumCoins,
-                              stardust: currentBalance.stardust,
-                              isPro: currentBalance.isPro,
-                            ));
-                          }
-                        }
-                      },
-                    ),
-                    const SizedBox(width: 3),
-                    ResourcePill(
-                      type: ResourcePillType.coin,
-                      value: coinValue,
-                      onTap: () async {
-                        await Navigator.of(context).push(
-                          MaterialPageRoute(
-                            builder: (_) => const StoreScreen(initialTab: StoreTab.exchange),
-                          ),
-                        );
-                        if (context.mounted) {
-                          final currentBalance = context.read<StoreCubit>().state.catalog?.balance;
-                          if (currentBalance != null) {
-                            context.read<AuthBloc>().add(AuthUserBalanceUpdated(
-                              freeCoins: currentBalance.freeCoins,
-                              aiTokens: currentBalance.aiTokens,
-                              premiumCoins: currentBalance.premiumCoins,
-                              stardust: currentBalance.stardust,
-                              isPro: currentBalance.isPro,
-                            ));
-                          }
-                        }
-                      },
-                    ),
-                    const SizedBox(width: 3),
-                    ResourcePill(
-                      type: ResourcePillType.gem,
-                      value: gemValue,
-                      onTap: () async {
-                        await Navigator.of(context).push(
-                          MaterialPageRoute(
-                            builder: (_) => const StoreScreen(initialTab: StoreTab.gems),
-                          ),
-                        );
-                        if (context.mounted) {
-                          final currentBalance = context.read<StoreCubit>().state.catalog?.balance;
-                          if (currentBalance != null) {
-                            context.read<AuthBloc>().add(AuthUserBalanceUpdated(
-                              freeCoins: currentBalance.freeCoins,
-                              aiTokens: currentBalance.aiTokens,
-                              premiumCoins: currentBalance.premiumCoins,
-                              stardust: currentBalance.stardust,
-                              isPro: currentBalance.isPro,
-                            ));
-                          }
-                        }
-                      },
-                    ),
-                    const SizedBox(width: 4),
-
-                    // Bell Notification Trigger
-                    GestureDetector(
-                      onTap: () => _openNotificationsScreen(context),
-                      child: Stack(
-                        clipBehavior: Clip.none,
+                  return Align(
+                    alignment: Alignment.centerRight,
+                    child: SingleChildScrollView(
+                      scrollDirection: Axis.horizontal,
+                      physics: const BouncingScrollPhysics(),
+                      child: Row(
+                        mainAxisSize: MainAxisSize.min,
                         children: [
-                          Container(
-                            width: 30,
-                            height: 30,
-                            decoration: BoxDecoration(
-                              color: isDark ? Colors.white10 : Colors.grey.shade100,
-                              shape: BoxShape.circle,
-                            ),
-                            child: Icon(
-                              LucideIcons.bell,
-                              size: 15,
-                              color: isDark ? Colors.white : AppColors.lightTextPrimary,
-                            ),
+                          ResourcePill(
+                            type: ResourcePillType.streak,
+                            value: '${widget.user.currentStreak}',
+                            isActive: widget.user.isStudiedToday,
+                            onTap: () {
+                              // Kích hoạt đồng bộ trạng thái mới nhất từ server
+                              context.read<AuthBloc>().add(const AuthUserRefreshed());
+                              StreakDialog.show(
+                                context,
+                                streak: widget.user.currentStreak,
+                                streakFreezes: widget.user.streakFreezes,
+                                isStudiedToday: widget.user.isStudiedToday,
+                              );
+                            },
                           ),
-                          if (_unreadNotifCount > 0)
-                            Positioned(
-                              right: -2,
-                              top: -2,
-                              child: Container(
-                                padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 1),
-                                constraints: const BoxConstraints(minWidth: 15, minHeight: 15),
-                                decoration: const BoxDecoration(
-                                  color: AppColors.error,
-                                  shape: BoxShape.circle,
+                          const SizedBox(width: 3),
+                          ResourcePill(
+                            type: ResourcePillType.energy,
+                            value: energyValue,
+                            onTap: () async {
+                              await Navigator.of(context).push(
+                                MaterialPageRoute(
+                                  builder: (_) => const StoreScreen(initialTab: StoreTab.exchange),
                                 ),
-                                child: Center(
-                                  child: Text(
-                                    _unreadNotifCount > 9 ? '9+' : '$_unreadNotifCount',
-                                    style: const TextStyle(
-                                      color: Colors.white,
-                                      fontSize: 9,
-                                      fontWeight: FontWeight.w900,
-                                    ),
-                                  ),
+                              );
+                              if (context.mounted) {
+                                final currentBalance = context.read<StoreCubit>().state.catalog?.balance;
+                                if (currentBalance != null) {
+                                  context.read<AuthBloc>().add(AuthUserBalanceUpdated(
+                                    freeCoins: currentBalance.freeCoins,
+                                    aiTokens: currentBalance.aiTokens,
+                                    premiumCoins: currentBalance.premiumCoins,
+                                    stardust: currentBalance.stardust,
+                                    isPro: currentBalance.isPro,
+                                  ));
+                                }
+                              }
+                            },
+                          ),
+                          const SizedBox(width: 3),
+                          ResourcePill(
+                            type: ResourcePillType.coin,
+                            value: coinValue,
+                            onTap: () async {
+                              await Navigator.of(context).push(
+                                MaterialPageRoute(
+                                  builder: (_) => const StoreScreen(initialTab: StoreTab.exchange),
                                 ),
-                              ),
-                            ),
+                              );
+                              if (context.mounted) {
+                                final currentBalance = context.read<StoreCubit>().state.catalog?.balance;
+                                if (currentBalance != null) {
+                                  context.read<AuthBloc>().add(AuthUserBalanceUpdated(
+                                    freeCoins: currentBalance.freeCoins,
+                                    aiTokens: currentBalance.aiTokens,
+                                    premiumCoins: currentBalance.premiumCoins,
+                                    stardust: currentBalance.stardust,
+                                    isPro: currentBalance.isPro,
+                                  ));
+                                }
+                              }
+                            },
+                          ),
+                          const SizedBox(width: 3),
+                          ResourcePill(
+                            type: ResourcePillType.gem,
+                            value: gemValue,
+                            onTap: () async {
+                              await Navigator.of(context).push(
+                                MaterialPageRoute(
+                                  builder: (_) => const StoreScreen(initialTab: StoreTab.gems),
+                                ),
+                              );
+                              if (context.mounted) {
+                                final currentBalance = context.read<StoreCubit>().state.catalog?.balance;
+                                if (currentBalance != null) {
+                                  context.read<AuthBloc>().add(AuthUserBalanceUpdated(
+                                    freeCoins: currentBalance.freeCoins,
+                                    aiTokens: currentBalance.aiTokens,
+                                    premiumCoins: currentBalance.premiumCoins,
+                                    stardust: currentBalance.stardust,
+                                    isPro: currentBalance.isPro,
+                                  ));
+                                }
+                              }
+                            },
+                          ),
                         ],
                       ),
                     ),
-                    const SizedBox(width: 5),
+                  );
+                },
+              ),
+            ),
+            const SizedBox(width: 6),
 
-                    // Avatar Menu Trigger
-                    GestureDetector(
-                      onTap: () => _openProfileMenu(context),
-                      child: _buildAvatarCircle(size: 32),
+            // Bell Notification Trigger (luôn cố định bên phải)
+            GestureDetector(
+              onTap: () => _openNotificationsScreen(context),
+              child: Stack(
+                clipBehavior: Clip.none,
+                children: [
+                  Container(
+                    width: 30,
+                    height: 30,
+                    decoration: BoxDecoration(
+                      color: isDark ? Colors.white10 : Colors.grey.shade100,
+                      shape: BoxShape.circle,
                     ),
-                  ],
-                );
-              },
+                    child: Icon(
+                      LucideIcons.bell,
+                      size: 15,
+                      color: isDark ? Colors.white : AppColors.lightTextPrimary,
+                    ),
+                  ),
+                  if (_unreadNotifCount > 0)
+                    Positioned(
+                      right: -2,
+                      top: -2,
+                      child: Container(
+                        padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 1),
+                        constraints: const BoxConstraints(minWidth: 15, minHeight: 15),
+                        decoration: const BoxDecoration(
+                          color: AppColors.error,
+                          shape: BoxShape.circle,
+                        ),
+                        child: Center(
+                          child: Text(
+                            _unreadNotifCount > 9 ? '9+' : '$_unreadNotifCount',
+                            style: const TextStyle(
+                              color: Colors.white,
+                              fontSize: 9,
+                              fontWeight: FontWeight.w900,
+                            ),
+                          ),
+                        ),
+                      ),
+                    ),
+                ],
+              ),
+            ),
+            const SizedBox(width: 5),
+
+            // Avatar Menu Trigger (luôn cố định bên phải)
+            GestureDetector(
+              onTap: () => _openProfileMenu(context),
+              child: _buildAvatarCircle(size: 32),
             ),
           ],
         );

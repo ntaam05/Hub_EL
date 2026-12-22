@@ -69,7 +69,6 @@ export function computeHeaderDisplayMetrics(
         if (
           studyDiffDays > 1 &&
           displayStreak > 0 &&
-          (user.streakFreezes || 0) === 0 &&
           simulatedStreak === null
         ) {
           displayStreak = 0;

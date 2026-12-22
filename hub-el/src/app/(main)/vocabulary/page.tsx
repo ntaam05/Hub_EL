@@ -2,6 +2,7 @@
 "use client";
 
 import React, { useEffect, useState, useMemo, useRef } from "react";
+import { createPortal } from "react-dom";
 import { useSession } from "next-auth/react";
 import { useRouter } from "next/navigation";
 import { getUserVocabulary } from "@/actions/vocabulary";
@@ -145,8 +146,27 @@ function ReadingContextModal({ userId, cardId, targetWord, onClose }: { userId: 
      )
   };
 
-  return (
-    <div className="absolute inset-0 z-[100] bg-slate-900/60 dark:bg-black/80 backdrop-blur-sm flex justify-center items-center p-4 animate-in fade-in">
+  useEffect(() => {
+    const prevBodyOverflow = document.body.style.overflow;
+    const mainEl = document.querySelector("main") as HTMLElement | null;
+    const prevMainOverflow = mainEl ? mainEl.style.overflow : "";
+
+    document.body.style.overflow = "hidden";
+    if (mainEl) mainEl.style.overflow = "hidden";
+
+    return () => {
+      document.body.style.overflow = prevBodyOverflow;
+      if (mainEl) mainEl.style.overflow = prevMainOverflow;
+    };
+  }, []);
+
+  const modalContent = (
+    <div
+      className="fixed inset-0 z-[100] bg-slate-900/60 dark:bg-black/80 backdrop-blur-sm flex justify-center items-center p-4 animate-in fade-in"
+      onClick={(e) => {
+        if (e.target === e.currentTarget) onClose();
+      }}
+    >
        <div className="bg-white dark:bg-[#0f172a] w-full max-w-5xl max-h-[90vh] md:h-[600px] rounded-2xl shadow-2xl flex flex-col md:flex-row overflow-hidden border border-slate-200 dark:border-slate-800">
          
          <div className="w-full md:w-2/5 lg:w-1/3 bg-slate-50 dark:bg-[#0b1120] p-6 flex flex-col items-center justify-center border-b md:border-b-0 md:border-r border-slate-200 dark:border-slate-800 relative">
@@ -205,7 +225,10 @@ function ReadingContextModal({ userId, cardId, targetWord, onClose }: { userId: 
 
        </div>
     </div>
-  )
+  );
+
+  if (typeof document === "undefined") return null;
+  return createPortal(modalContent, document.body);
 }
 
 // --- MAIN PAGE ---
@@ -339,7 +362,7 @@ export default function VocabularyPage() {
           
           {/* HEADER */}
           <div
-            className="ux-reveal flex flex-col md:flex-row md:items-end justify-between gap-4"
+            className="ux-reveal relative z-30 flex flex-col md:flex-row md:items-end justify-between gap-4"
             style={{ "--stagger": "0ms" } as React.CSSProperties}
           >
             <div>
@@ -385,7 +408,7 @@ export default function VocabularyPage() {
 
           {/* FILTERS */}
           <div
-            className="ux-reveal flex flex-col lg:flex-row gap-4"
+            className="ux-reveal relative z-20 flex flex-col lg:flex-row gap-4"
             style={{ "--stagger": "70ms" } as React.CSSProperties}
           >
             <div className="relative flex-1">
@@ -440,7 +463,7 @@ export default function VocabularyPage() {
               <p className="text-sm mt-1">Hãy thử tìm từ khóa khác hoặc quay thẻ Gacha để nạp thêm tri thức!</p>
             </div>
           ) : (
-            <div className="grid grid-cols-[repeat(auto-fill,minmax(280px,1fr))] gap-4 sm:gap-5 lg:gap-6">
+            <div className="relative z-10 grid grid-cols-[repeat(auto-fill,minmax(280px,1fr))] gap-4 sm:gap-5 lg:gap-6">
               {filteredVocabs.map((v, i) => {
                 const { phonetic, pron, exp } = parseVocabDesc(v.englishDesc);
                 const languageCheck = classifyVocabularyLanguage(v.language, v.word);
