@@ -38,7 +38,7 @@ class RecommendedVideosCard extends StatelessWidget {
                   ),
                 ),
                 Text(
-                  'Danh sách phát dựa trên sở thích của bạn',
+                  'Video gợi ý theo tìm kiếm, lịch sử xem & sở thích',
                   style: TextStyle(
                     fontSize: 11,
                     color: isDark ? AppColors.darkTextMuted : AppColors.lightTextMuted,
@@ -73,7 +73,7 @@ class RecommendedVideosCard extends StatelessWidget {
               : ListView.separated(
                   shrinkWrap: true,
                   physics: const NeverScrollableScrollPhysics(),
-                  itemCount: videos.length > 5 ? 5 : videos.length,
+                  itemCount: videos.length > 8 ? 8 : videos.length,
                   separatorBuilder: (context, index) => const Divider(height: 16),
                   itemBuilder: (context, index) {
                     final item = videos[index];

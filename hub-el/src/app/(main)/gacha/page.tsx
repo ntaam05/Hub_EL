@@ -15,6 +15,7 @@ import { WikiCard3D } from "@/components/ui/wiki-card-3d";
 import { getDisplayWikiCardDescription } from "@/lib/wiki-card-description";
 import { dispatchAuthoritativeUserSync } from "@/lib/user-sync-events";
 import { CARD_STATUS_TOKENS } from "@/lib/card-theme";
+import { useAuthModal } from "@/components/auth/AuthModalContext";
 
 const COST_PER_ROLL = 100; // Tiêu hao 100 Xu mỗi lần
 
@@ -58,6 +59,7 @@ export default function GachaPage() {
   const { data: session, status, update } = useSession();
   const user = session?.user as any;
   const router = useRouter();
+  const { requireAuth } = useAuthModal();
   
   const [rollState, setRollState] = useState<'idle' | 'drawing' | 'spinning' | 'revealed'>('idle');
   const [gachaResults, setGachaResults] = useState<any[]>([]);
@@ -145,7 +147,11 @@ export default function GachaPage() {
 
   const handlePointerDown = (e: React.PointerEvent) => {
     if (e.button !== 0 && e.pointerType === 'mouse') return;
-    if (rollState !== 'idle' || status !== "authenticated" || !user?.id) return;
+    if (rollState !== 'idle' || status === "loading") return;
+    if (status !== "authenticated" || !user?.id) {
+      requireAuth({ notice: "Đăng nhập để tìm tri thức và sưu tầm Thẻ Wiki." });
+      return;
+    }
     
     setRollCount(1);
     

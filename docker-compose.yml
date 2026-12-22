@@ -1,0 +1,94 @@
+services:
+  sqlserver:
+    image: mcr.microsoft.com/mssql/server:2022-latest
+    container_name: hubel-sqlserver
+    restart: unless-stopped
+    environment:
+      ACCEPT_EULA: "Y"
+      MSSQL_PID: "Express"
+      MSSQL_SA_PASSWORD: "${MSSQL_SA_PASSWORD:-HubEL_StrongPass2026!}"
+    ports:
+      - "1433:1433"
+    volumes:
+      - hubel_sqlserver_data:/var/opt/mssql
+    healthcheck:
+      test:
+        [
+          "CMD-SHELL",
+          "/opt/mssql-tools18/bin/sqlcmd -S localhost -U sa -P \"$MSSQL_SA_PASSWORD\" -C -Q 'SELECT 1' || /opt/mssql-tools/bin/sqlcmd -S localhost -U sa -P \"$MSSQL_SA_PASSWORD\" -Q 'SELECT 1'",
+        ]
+      interval: 15s
+      timeout: 5s
+      retries: 10
+      start_period: 25s
+
+  redis:
+    image: redis:7-alpine
+    container_name: hubel-redis
+    restart: unless-stopped
+    command: ["redis-server", "--appendonly", "yes"]
+    ports:
+      - "6379:6379"
+    volumes:
+      - hubel_redis_data:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 10s
+      timeout: 3s
+      retries: 5
+
+  pronunciada:
+    build:
+      context: ./hub-el/scripts/pronunciada-sidecar
+      dockerfile: Dockerfile
+    container_name: hubel-pronunciada
+    restart: unless-stopped
+    environment:
+      PRONUNCIADA_HOST: "0.0.0.0"
+      PRONUNCIADA_PORT: "8001"
+      PRONUNCIADA_ALLOW_CONTAINER_BIND: "true"
+      PRONUNCIADA_INTERNAL_TOKEN: "${PRONUNCIADA_INTERNAL_TOKEN:-hubel-docker-pronunciation-token}"
+      PRONUNCIADA_CACHE: "/var/cache/pronunciada"
+    volumes:
+      - hubel_pronunciada_cache:/var/cache/pronunciada
+    # Chỉ chạy trong mạng nội bộ Docker (không mở cổng 8001 ra ngoài Internet)
+    expose:
+      - "8001"
+
+  web:
+    build:
+      context: ./hub-el
+      dockerfile: Dockerfile
+    container_name: hubel-web
+    restart: unless-stopped
+    env_file:
+      - ./hub-el/.env
+    environment:
+      NODE_ENV: "production"
+      PORT: "3000"
+      DATABASE_URL: "sqlserver://sqlserver:1433;database=HubEL_DB;user=sa;password=${MSSQL_SA_PASSWORD:-HubEL_StrongPass2026!};encrypt=true;trustServerCertificate=true;"
+      REDIS_URL: "redis://redis:6379"
+      FEATURE_ADAPTIVE: "true"
+      FEATURE_OFFLINE: "true"
+      PRONUNCIATION_PROVIDER: "pronunciada"
+      PRONUNCIADA_AUTOSTART: "false"
+      PRONUNCIADA_SERVER_URL: "http://pronunciada:8001"
+      PRONUNCIADA_INTERNAL_TOKEN: "${PRONUNCIADA_INTERNAL_TOKEN:-hubel-docker-pronunciation-token}"
+      PRONUNCIADA_TIMEOUT_MS: "8000"
+    ports:
+      - "3000:3000"
+    volumes:
+      - hubel_uploads:/app/.hubel-storage
+    depends_on:
+      sqlserver:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+      pronunciada:
+        condition: service_healthy
+
+volumes:
+  hubel_sqlserver_data:
+  hubel_redis_data:
+  hubel_pronunciada_cache:
+  hubel_uploads:

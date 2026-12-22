@@ -649,7 +649,7 @@ async function claimAndFulfillOrder(
 
   if (txResult.success && txResult.fulfilledNow && txResult.data) {
     const d = txResult.data;
-    const isProOrder = d.type === "PRO";
+    const isProOrder = d.type === "VIP" || d.type === "PRO";
     await createNotificationSafely({
       userId: order.userId,
       category: NOTIFICATION_CATEGORY.STORE,

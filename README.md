@@ -48,6 +48,7 @@ Hub_EL/
 │   └── README.md                            # Hướng dẫn setup Emulator, USB ADB Reverse & Google Sign-In SHA-1
 │
 ├── .gitignore                               # Loại trừ node_modules, .next, build, .venv, .hubel-storage, .env*
+├── docker-compose.yml                       # Triển khai 1 lệnh: SQL Server + Redis + Pronunciada AI + Web/API
 └── README.md                                # Hướng dẫn onboarding tổng quan
 ```
 
@@ -165,6 +166,27 @@ flutter pub get
 - **Google Sign-In trên Android**: mỗi máy mới cần lấy **SHA-1** từ `~/.android/debug.keystore` cục bộ và thêm vào Android OAuth Client (`com.example.hub_el_mobile`) trên Google Cloud Console, đồng thời đảm bảo `AUTH_GOOGLE_ID` ở backend khớp Web Client ID trong `hub_el_mobile/lib/core/constants/app_environment.dart`.
 
 Xem chi tiết tại [hub_el_mobile/README.md](hub_el_mobile/README.md).
+
+---
+
+## 🐳 Triển Khai Nhanh Bằng Docker Compose (1 Lệnh)
+
+Nếu máy chủ hoặc máy cá nhân đã cài **Docker Desktop / Docker Engine**, bạn có thể khởi chạy toàn bộ hệ thống (**SQL Server 2022 + Redis 7 + Pronunciada AI Sidecar + Web/API/Socket.IO**) chỉ bằng 1 lệnh mà không cần cài Node.js, Python hay SQL Server thủ công:
+
+```bash
+# 1. Tạo file hub-el/.env từ hub-el/.env.example và điền các API key (AUTH_SECRET, GEMINI_API_KEYS, YOUTUBE_API_KEYS...)
+cp hub-el/.env.example hub-el/.env
+
+# 2. Build và khởi chạy toàn bộ 4 container
+docker compose up -d --build
+
+# 3. Xem log hoặc dừng hệ thống
+docker compose logs -f web
+docker compose down
+```
+
+- **Web & REST API**: `http://localhost:3000`
+- **SQL Server**: `localhost:1433` · **Redis**: `localhost:6379` · **Pronunciada AI**: chạy nội bộ trong mạng Docker (`http://pronunciada:8001`).
 
 ---
 

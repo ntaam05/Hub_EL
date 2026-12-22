@@ -14,6 +14,7 @@ import {
 } from "lucide-react";
 import { getUserQuizHistoryAction } from "@/actions/quiz/attempt";
 import { RollingActionButton } from "../dashboard/LucianPrimitives";
+import { useAuthModal } from "@/components/auth/AuthModalContext";
 import "../dashboard/lucian-dashboard.css";
 
 const METEORS = [
@@ -202,8 +203,9 @@ function SpotlightQuizCard({
 }
 
 export default function HistoryQuizzPage() {
-  const { data: session } = useSession();
+  const { data: session, status } = useSession();
   const router = useRouter();
+  const { openAuthModal } = useAuthModal();
   const [history, setHistory] = useState<any[]>([]);
   const [loading, setLoading] = useState(true);
   const [selectedTopic, setSelectedTopic] = useState<string>("Tất cả");
@@ -218,14 +220,16 @@ export default function HistoryQuizzPage() {
 
   useEffect(() => {
     if (session?.user?.id) {
+      setLoading(true);
       getUserQuizHistoryAction().then((res) => {
         if (res.success) setHistory(res.data || []);
         setLoading(false);
       });
-    } else if (session === null) {
+    } else if (status === "unauthenticated") {
+      setHistory([]);
       setLoading(false);
     }
-  }, [session]);
+  }, [session?.user?.id, status]);
 
   const handleRetakeQuiz = (attempt: any) => {
     const videoId = attempt.video?.youtubeUrl;
@@ -478,7 +482,23 @@ export default function HistoryQuizzPage() {
         )}
 
         {/* DANH SÁCH LỊCH SỬ BÀI TẬP */}
-        {history.length === 0 ? (
+        {status === "unauthenticated" ? (
+          <div className="dash-card rounded-2xl p-10 text-center flex flex-col items-center justify-center border border-dashed border-[var(--ux-line-2)]">
+            <div className="w-12 h-12 bg-[var(--ux-accent-soft)] text-[var(--ux-accent)] rounded-xl flex items-center justify-center mb-3">
+              <BookOpen className="w-6 h-6" strokeWidth={1.75} />
+            </div>
+            <p className="text-base font-semibold text-[var(--ux-ink)] mb-4">
+              Vui lòng đăng nhập để xem góc luyện tập của bạn.
+            </p>
+            <button
+              type="button"
+              onClick={() => openAuthModal({ mode: "login" })}
+              className="px-5 py-2.5 rounded-xl bg-[var(--ux-accent)] hover:bg-[var(--ux-accent-2)] text-white font-semibold text-sm transition-colors cursor-pointer"
+            >
+              Đăng nhập
+            </button>
+          </div>
+        ) : history.length === 0 ? (
           <div className="dash-card rounded-2xl p-10 text-center flex flex-col items-center justify-center border border-dashed border-[var(--ux-line-2)]">
             <div className="w-12 h-12 bg-[var(--ux-accent-soft)] text-[var(--ux-accent)] rounded-xl flex items-center justify-center mb-3">
               <BookOpen className="w-6 h-6" strokeWidth={1.75} />

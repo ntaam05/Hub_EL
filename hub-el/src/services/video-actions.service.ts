@@ -6,8 +6,9 @@ import {
   advancedSearchAndRank,
   getPlaylistItems,
   getRelatedVideos,
+  searchRecommendedVideosOnly,
 } from "@/lib/video/youtube";
-import type { SearchRequest } from "@/types/video/video";
+import type { SearchRequest, VideoDTO } from "@/types/video/video";
 
 function errMsg(error: unknown, fallback = "Lỗi máy chủ"): string {
   return error instanceof Error ? error.message : fallback;
@@ -527,10 +528,13 @@ export async function validateSearchQueryService(query: string, userId?: string)
       });
       let history: string[] = [];
       if (user?.searchHistory) history = JSON.parse(user.searchHistory);
+      if (!Array.isArray(history)) history = [];
 
-      if (!history.includes(text)) {
-        history.unshift(text);
-        if (history.length > 10) history.pop();
+      const cleanedQuery = text.trim();
+      if (cleanedQuery) {
+        history = history.filter((item) => String(item).trim().toLowerCase() !== cleanedQuery);
+        history.unshift(cleanedQuery);
+        if (history.length > 10) history = history.slice(0, 10);
         await prisma.user.update({
           where: { id: userId },
           data: { searchHistory: JSON.stringify(history) },
@@ -541,6 +545,32 @@ export async function validateSearchQueryService(query: string, userId?: string)
     }
   }
   return { isValid: true };
+}
+
+const EDU_HINT_REGEX =
+  /\b(học|hướng dẫn|bài giảng|khóa học|cơ bản|nâng cao|tutorial|course|learn|lesson|lập trình|ôn thi|luyện thi|giải bài|lý thuyết|thực hành)\b/i;
+
+function extractTopicQueryFromTitle(title: string): string {
+  const cleaned = title
+    .replace(/\[.*?\]|\(.*?\)|【.*?】/g, " ")
+    .replace(/#\S+/g, " ")
+    .replace(/\b(bài|phần|tập|part|ep|episode|chap|chapter|video|buổi|chương)\s*\d+\b/gi, " ")
+    .replace(/\b(20\d{2}|full|hd|4k|vietsub|official|mới nhất|chi tiết nhất)\b/gi, " ")
+    .replace(/[^a-zA-Z0-9\p{L}\s+#.]/gu, " ")
+    .replace(/\s+/g, " ")
+    .trim();
+
+  if (!cleaned) return "";
+  const words = cleaned.split(/\s+/).filter((w) => w.length >= 2).slice(0, 6);
+  if (words.length === 0) return "";
+  const phrase = words.join(" ");
+  return EDU_HINT_REGEX.test(phrase) ? phrase : `hướng dẫn ${phrase}`;
+}
+
+function buildEducationalInterestQuery(interest: string): string {
+  const cleaned = interest.trim().replace(/\s+/g, " ");
+  if (!cleaned) return "";
+  return EDU_HINT_REGEX.test(cleaned) ? cleaned : `học ${cleaned} cơ bản`;
 }
 
 export async function getRecommendedDashboardVideosService(userId: string) {
@@ -558,81 +588,176 @@ export async function getRecommendedDashboardVideosService(userId: string) {
       return { success: false as const, error: "Tài khoản không hợp lệ hoặc đã bị khóa" };
     }
 
-    const recentProgress = await prisma.userProgress.findMany({
-      where: { userId: normalizedUserId },
-      orderBy: { updatedAt: "desc" },
-      take: 3,
-      include: { video: true },
-    });
-    const recentFavorites = await prisma.favoriteVideo.findMany({
-      where: { userId: normalizedUserId },
-      orderBy: { createdAt: "desc" },
-      take: 3,
-    });
+    const [recentProgress, recentFavorites, { blacklist, whitelist }, bannedVideos] =
+      await Promise.all([
+        prisma.userProgress.findMany({
+          where: { userId: normalizedUserId },
+          orderBy: { updatedAt: "desc" },
+          take: 12,
+          include: { video: true },
+        }),
+        prisma.favoriteVideo.findMany({
+          where: { userId: normalizedUserId },
+          orderBy: { createdAt: "desc" },
+          take: 6,
+        }),
+        getActiveKeywords(),
+        prisma.moderatedVideo.findMany({
+          where: { status: "BANNED" },
+          select: { videoId: true },
+        }),
+      ]);
 
+    const bannedIds = new Set(bannedVideos.map((v) => v.videoId));
+    const extractYtId = (urlOrId?: string | null): string | null => {
+      if (!urlOrId) return null;
+      const trimmed = urlOrId.trim();
+      if (/^[a-zA-Z0-9_-]{11}$/.test(trimmed)) return trimmed;
+      const match = trimmed.match(/(?:v=|youtu\.be\/|embed\/|shorts\/)([a-zA-Z0-9_-]{11})/);
+      return match ? match[1] : null;
+    };
+    const watchedIds = new Set(
+      recentProgress
+        .map((p) => extractYtId(p.video?.youtubeUrl))
+        .filter((id): id is string => typeof id === "string" && id.length > 0)
+    );
+
+    // 1. Parse sở thích lúc đăng ký / hồ sơ
     let parsedInterests: string[] = [];
-    if (user?.interests) {
+    if (user.interests) {
       try {
         const arr = JSON.parse(user.interests);
-        if (Array.isArray(arr) && arr.length > 0) parsedInterests = arr;
+        if (Array.isArray(arr)) {
+          parsedInterests = arr
+            .map((x) => String(x || "").trim())
+            .filter((x) => x.length > 0);
+        }
       } catch {}
     }
 
+    // 2. Parse lịch sử tìm kiếm từ thanh search
     let parsedSearchHistory: string[] = [];
-    if (user?.searchHistory) {
+    if (user.searchHistory) {
       try {
         const arr = JSON.parse(user.searchHistory);
-        if (Array.isArray(arr) && arr.length > 0) parsedSearchHistory = arr;
+        if (Array.isArray(arr)) {
+          parsedSearchHistory = arr
+            .map((x) => String(x || "").trim())
+            .filter((x) => x.length > 0);
+        }
       } catch {}
     }
 
-    let historyWords: string[] = [];
-    const sourceTitles: string[] = [];
-    if (recentProgress.length > 0)
-      sourceTitles.push(...recentProgress.map((p) => p.video?.title || ""));
-    if (recentFavorites.length > 0)
-      sourceTitles.push(...recentFavorites.map((f) => f.title || ""));
-
-    if (sourceTitles.length > 0) {
-      const randomTitle = sourceTitles[Math.floor(Math.random() * sourceTitles.length)];
-      const cleanTitle = randomTitle
-        .replace(/\[.*?\]|\(.*?\)/g, "")
-        .replace(/[^a-zA-Z0-9\p{L}\s]/gu, " ")
-        .trim();
-      historyWords = cleanTitle.split(/\s+/).filter((w) => w.length > 2);
+    // 3. Trích xuất chủ đề từ lịch sử video đã xem & yêu thích
+    const watchTopicQueries: string[] = [];
+    const seenWatchNorm = new Set<string>();
+    const rawTitles = [
+      ...recentProgress.map((p) => p.video?.title || ""),
+      ...recentFavorites.map((f) => f.title || ""),
+    ];
+    for (const rawTitle of rawTitles) {
+      const q = extractTopicQueryFromTitle(rawTitle);
+      const norm = q.toLowerCase();
+      if (q && !seenWatchNorm.has(norm)) {
+        seenWatchNorm.add(norm);
+        watchTopicQueries.push(q);
+      }
+      if (watchTopicQueries.length >= 3) break;
     }
 
-    const searchKeywords: string[] = [];
-    if (parsedInterests.length > 0) searchKeywords.push(...parsedInterests.slice(0, 2));
-    if (parsedSearchHistory.length > 0) searchKeywords.push(...parsedSearchHistory.slice(0, 2));
-    if (historyWords.length > 0) searchKeywords.push(...historyWords.slice(0, 3));
-    if (searchKeywords.length === 0) searchKeywords.push("khóa học lập trình cơ bản");
+    // Xây dựng tối đa 3 truy vấn độc lập tương ứng 3 nguồn tín hiệu:
+    // (1) Từ khóa tìm kiếm gần nhất, (2) Lịch sử video đã xem, (3) Sở thích tài khoản
+    const queryCandidates: string[] = [];
+    const seenQueryNorm = new Set<string>();
+    const addQuery = (q: string) => {
+      const cleaned = q.trim().replace(/\s+/g, " ");
+      if (!cleaned) return;
+      const norm = cleaned.toLowerCase();
+      if (seenQueryNorm.has(norm)) return;
+      if (blacklist.some((b) => norm.includes(b))) return;
+      seenQueryNorm.add(norm);
+      queryCandidates.push(cleaned);
+    };
 
-    const finalKeyword = searchKeywords.join(" ").trim().substring(0, 100);
-    const result = await advancedSearchAndRank({ keyword: finalKeyword });
+    if (parsedSearchHistory.length > 0) addQuery(parsedSearchHistory[0]);
+    if (watchTopicQueries.length > 0) addQuery(watchTopicQueries[0]);
+    if (parsedInterests.length > 0) {
+      addQuery(buildEducationalInterestQuery(parsedInterests[0]));
+    }
 
-    if (result && Array.isArray(result.items)) {
-      const { blacklist, whitelist } = await getActiveKeywords();
-      const bannedVideos = await prisma.moderatedVideo.findMany({
-        where: { status: "BANNED" },
-        select: { videoId: true },
-      });
-      const bannedIds = bannedVideos.map((v) => v.videoId);
+    // Bổ sung thêm nếu còn thiếu dưới 3 truy vấn (ưu tiên tín hiệu có sẵn của user)
+    for (const s of parsedSearchHistory.slice(1, 3)) {
+      if (queryCandidates.length >= 3) break;
+      addQuery(s);
+    }
+    for (const w of watchTopicQueries.slice(1, 3)) {
+      if (queryCandidates.length >= 3) break;
+      addQuery(w);
+    }
+    for (const interest of parsedInterests.slice(1, 3)) {
+      if (queryCandidates.length >= 3) break;
+      addQuery(buildEducationalInterestQuery(interest));
+    }
 
-      result.items = result.items.filter((video: VideoListCandidate) => {
-        if (bannedIds.includes(video.videoId)) return false;
+    // Fallback cho tài khoản mới chưa có dữ liệu nào
+    if (queryCandidates.length === 0) {
+      addQuery("khóa học lập trình cơ bản");
+      addQuery("học tiếng anh giao tiếp cơ bản");
+    }
+
+    const searchBuckets = await Promise.all(
+      queryCandidates.slice(0, 3).map((q) => searchRecommendedVideosOnly(q, 12))
+    );
+
+    // Lọc nghiêm ngặt: CHỈ lấy video (bỏ hoàn toàn channel & playlist), bỏ video bị cấm & blacklist
+    const cleanBuckets: VideoDTO[][] = searchBuckets.map((items) =>
+      items.filter((video) => {
+        if (!video?.videoId || video.type !== "video") return false;
+        // Bảo vệ thêm: ID kênh bắt đầu bằng UC, playlist bắt đầu bằng PL/UU/LL
+        if (/^(UC|PL|UU|LL|RD)/i.test(video.videoId) && video.videoId.length > 12) {
+          return false;
+        }
+        if (bannedIds.has(video.videoId)) return false;
         return (
           isEducationalFastCheck(
             video.title ?? "",
-            video.channelTitle,
+            video.channelTitle ?? "",
             blacklist,
             whitelist
           ) !== false
         );
-      });
+      })
+    );
+
+    // Trộn xen kẽ (round-robin) giữa 3 nguồn tín hiệu, ưu tiên video chưa xem trước
+    const unwatchedMerged: VideoDTO[] = [];
+    const watchedFallback: VideoDTO[] = [];
+    const seenVideoIds = new Set<string>();
+    const maxLen = cleanBuckets.reduce((m, b) => Math.max(m, b.length), 0);
+
+    for (let i = 0; i < maxLen; i++) {
+      for (const bucket of cleanBuckets) {
+        const vid = bucket[i];
+        if (!vid || seenVideoIds.has(vid.videoId)) continue;
+        seenVideoIds.add(vid.videoId);
+        if (watchedIds.has(vid.videoId)) {
+          watchedFallback.push(vid);
+        } else {
+          unwatchedMerged.push(vid);
+        }
+      }
     }
 
-    return { success: true as const, data: result.items || [], keyword: finalKeyword };
+    const finalVideos =
+      unwatchedMerged.length >= 6
+        ? unwatchedMerged.slice(0, 16)
+        : [...unwatchedMerged, ...watchedFallback].slice(0, 16);
+
+    return {
+      success: true as const,
+      data: finalVideos,
+      keyword: queryCandidates.join(" | "),
+    };
   } catch (error: unknown) {
     return { success: false as const, error: errMsg(error) };
   }

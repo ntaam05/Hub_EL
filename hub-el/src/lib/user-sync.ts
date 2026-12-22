@@ -1,13 +1,15 @@
 import { prisma } from "@/lib/prisma";
 import { getMaxEnergy } from "@/lib/leveling";
-import { getVnTodayUtcDate } from "@/lib/vn-date";
+import { syncStreakAndWeeklyFreezes } from "@/services/streak.service";
 
 export async function syncUserStatus(userId: string) {
   try {
+    // 1. Đồng bộ Streak + cấp lại 2 lượt khôi phục vào 0h Thứ 2 hàng tuần (giờ VN)
+    const streakState = await syncStreakAndWeeklyFreezes(userId);
+
     const user = await prisma.user.findUnique({
       where: { id: userId },
       select: {
-        lastStudyDate: true,
         currentStreak: true,
         streakFreezes: true,
         level: true,
@@ -21,21 +23,8 @@ export async function syncUserStatus(userId: string) {
     if (!user) return null;
 
     const now = new Date();
-    const today = getVnTodayUtcDate(now);
-
     let needsUpdate = false;
     const updateData: Record<string, unknown> = {};
-
-    if (user.lastStudyDate) {
-      const lastStudyDay = getVnTodayUtcDate(new Date(user.lastStudyDate));
-      const diffDays = Math.floor((today.getTime() - lastStudyDay.getTime()) / (1000 * 60 * 60 * 24));
-
-      // Chỉ reset streak về 0 khi bỏ học > 1 ngày và không còn Streak Freeze
-      if (diffDays > 1 && user.currentStreak > 0 && (user.streakFreezes || 0) <= 0) {
-        updateData.currentStreak = 0;
-        needsUpdate = true;
-      }
-    }
 
     let effectiveIsPro = Boolean(user.isPro);
     let gracePeriodEndsAt = user.gracePeriodEndsAt ? new Date(user.gracePeriodEndsAt) : null;
@@ -67,8 +56,9 @@ export async function syncUserStatus(userId: string) {
     }
 
     return {
-      syncedStreak:
-        typeof updateData.currentStreak === "number" ? updateData.currentStreak : user.currentStreak,
+      syncedStreak: streakState ? streakState.currentStreak : user.currentStreak,
+      syncedStreakFreezes: streakState ? streakState.streakFreezes : user.streakFreezes,
+      syncedLostStreak: streakState ? streakState.lostStreak : 0,
       syncedTokens:
         typeof updateData.aiTokens === "number" ? updateData.aiTokens : user.aiTokens,
       maxEnergy,
