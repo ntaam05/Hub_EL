@@ -18,7 +18,7 @@ export function RememberMeGuard() {
         if (!signingOutRef.current) {
           signingOutRef.current = true;
           clearActiveTabSession();
-          signOut({ callbackUrl: "/login" });
+          signOut({ redirect: false });
         }
       } else {
         markActiveTabSession();

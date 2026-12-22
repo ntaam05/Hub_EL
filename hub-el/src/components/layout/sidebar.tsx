@@ -24,6 +24,7 @@ import {
 // 🚨 IMPORT NÚT GÓP Ý VÀO ĐÂY
 import { FeedbackButton } from "@/components/layout/FeedbackButton";
 import { ADAPTIVE_NAV_ITEM, useAdaptiveEnabled } from "@/components/adaptive/adaptive-nav";
+import { useAuthModal } from "@/components/auth/AuthModalContext";
 
 const mainMenuItems = [
   { icon: Home, label: "Bảng điều khiển", href: "/dashboard" },
@@ -37,6 +38,7 @@ const mainMenuItems = [
 export function Sidebar() {
   const { data: session } = useSession();
   const router = useRouter();
+  const { openAuthModal } = useAuthModal();
   const adaptiveEnabled = useAdaptiveEnabled();
   const [cachedUser, setCachedUser] = useState<any>(session?.user || null);
   const sessionUserRef = useRef(session?.user);
@@ -383,8 +385,11 @@ export function Sidebar() {
           )}
 
           <button
-            onClick={() => setShowUserMenu(!showUserMenu)}
-            disabled={!session}
+            onClick={() =>
+              session
+                ? setShowUserMenu(!showUserMenu)
+                : openAuthModal({ mode: "login" })
+            }
             className={cn(
               "w-full flex p-2 rounded-xl transition-colors hover:bg-white hover:shadow-sm dark:hover:bg-slate-800 cursor-pointer border border-transparent hover:border-slate-200 dark:hover:border-transparent",
               isCollapsed ? "flex-col items-center gap-2" : "items-center gap-3"
@@ -436,7 +441,10 @@ export function Sidebar() {
             )}
 
             {!isCollapsed && !session && (
-               <div className="flex-1 text-left"><p className="text-xs font-bold opacity-50">Chưa đăng nhập</p></div>
+              <div className="flex-1 text-left overflow-hidden">
+                <p className="font-bold text-sm truncate text-slate-800 dark:text-slate-200">Đăng nhập</p>
+                <p className="text-[11px] text-slate-500 dark:text-slate-400 truncate">Chế độ khách · Nhấn để vào</p>
+              </div>
             )}
           </button>
         </div>

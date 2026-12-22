@@ -8,11 +8,13 @@ import { checkAndGetAchievements } from "@/actions/achievements";
 import { ACHIEVEMENT_LIST, TIER_STYLES } from "@/config/achievements";
 import { ArrowLeft, Trophy, Medal, CheckCircle2, Lock, ListFilter, Archive, Zap, Coins } from "lucide-react";
 import { cn } from "@/lib/utils";
+import { useAuthModal } from "@/components/auth/AuthModalContext";
 
 export default function AchievementsPage() {
-  const { data: session } = useSession();
+  const { data: session, status } = useSession();
   const user = session?.user as any;
   const router = useRouter();
+  const { openAuthModal } = useAuthModal();
 
   const [serverData, setServerData] = useState<any[]>([]);
   const [isLoading, setIsLoading] = useState(true);
@@ -24,6 +26,11 @@ export default function AchievementsPage() {
 
   useEffect(() => {
     async function loadData() {
+      if (status === "unauthenticated") {
+        setServerData([]);
+        setIsLoading(false);
+        return;
+      }
       if (!user?.id) return;
       setIsLoading(true);
       const res = await checkAndGetAchievements(user.id) as any;
@@ -52,7 +59,7 @@ export default function AchievementsPage() {
       setIsLoading(false);
     }
     loadData();
-  }, [user?.id]);
+  }, [user?.id, status]);
 
   const { unlockedCount, totalCount, progressPercent } = useMemo(() => {
     const unlocked = serverData.filter(a => a.isUnlocked).length;
@@ -157,6 +164,20 @@ export default function AchievementsPage() {
           <div className="py-20 flex flex-col items-center justify-center text-slate-500 font-bold">
              <Medal className="w-12 h-12 mb-4 animate-bounce text-yellow-500" />
              Đang rà soát kỷ lục...
+          </div>
+        ) : status === "unauthenticated" ? (
+          <div className="py-20 flex flex-col items-center justify-center text-slate-500 text-center">
+            <Trophy className="w-16 h-16 mb-4 opacity-20" />
+            <p className="font-bold text-lg text-slate-700 dark:text-slate-200">
+              Vui lòng đăng nhập để xem bảng thành tựu của bạn.
+            </p>
+            <button
+              type="button"
+              onClick={() => openAuthModal({ mode: "login" })}
+              className="mt-4 px-5 py-2.5 rounded-xl bg-blue-600 hover:bg-blue-700 text-white font-bold text-sm transition-colors cursor-pointer"
+            >
+              Đăng nhập
+            </button>
           </div>
         ) : displayList.length === 0 ? (
           <div className="py-20 flex flex-col items-center justify-center text-slate-500">

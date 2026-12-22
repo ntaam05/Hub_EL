@@ -30,6 +30,7 @@ import '../dashboard/lucian-dashboard.css';
 import { getFreshUserStatsAction } from '@/actions/user/learning';
 import { dispatchAuthoritativeUserSync } from '@/lib/user-sync-events';
 import { getCardRarityToken } from '@/lib/card-theme';
+import { useAuthModal } from '@/components/auth/AuthModalContext';
 
 const METEORS = [
   { top: '8%', left: '25%', len: '140px', dur: '4.8s', del: '0.2s' },
@@ -39,8 +40,9 @@ const METEORS = [
 ];
 
 export default function SocialChatPage() {
-  const { data: session } = useSession();
+  const { data: session, status } = useSession();
   const router = useRouter();
+  const { openAuthModal } = useAuthModal();
   const currentUserId = session?.user?.id as string;
   
   useEffect(() => {
@@ -618,6 +620,26 @@ export default function SocialChatPage() {
         (c.name || "").toLowerCase().includes(chatFilterQuery.trim().toLowerCase())
       )
     : chatList;
+
+  if (status === "unauthenticated") {
+    return (
+      <div className="ux dash-bg-gradient h-full w-full flex flex-col items-center justify-center p-6 text-center text-[var(--ux-ink)]">
+        <div className="w-16 h-16 mb-4 rounded-2xl bg-[var(--ux-accent-soft)] text-[var(--ux-accent)] flex items-center justify-center border border-[var(--ux-accent)]/20">
+          <Users className="w-7 h-7" strokeWidth={1.75} />
+        </div>
+        <p className="font-bold text-lg text-[var(--ux-ink)]">
+          Vui lòng đăng nhập để sử dụng tính năng trò chuyện.
+        </p>
+        <button
+          type="button"
+          onClick={() => openAuthModal({ mode: "login" })}
+          className="mt-4 px-5 py-2.5 rounded-xl bg-[var(--ux-accent)] hover:bg-[var(--ux-accent-2)] text-white font-bold text-sm transition-colors cursor-pointer"
+        >
+          Đăng nhập
+        </button>
+      </div>
+    );
+  }
 
   return (
     <div className="ux dash-bg-gradient h-full w-full flex text-[var(--ux-ink)] overflow-hidden relative pb-[70px] md:pb-0">

@@ -3,10 +3,12 @@ import { Header } from "@/components/layout/header";
 import { MobileNav } from "@/components/layout/mobile-nav";
 import { PageTransition } from "@/components/layout/PageTransition";
 import { RememberMeGuard } from "@/components/auth/RememberMeGuard";
+import { AuthModalProvider } from "@/components/auth/AuthModalContext";
 
 export default function MainLayout({ children }: { children: React.ReactNode }) {
   return (
-    <div className="fixed inset-0 md:static flex h-dvh overflow-hidden bg-slate-50 dark:bg-slate-950">
+    <AuthModalProvider>
+      <div className="fixed inset-0 md:static flex h-dvh overflow-hidden bg-slate-50 dark:bg-slate-950">
       <RememberMeGuard />
       {/* Sidebar - Cố định bên trái trên Desktop */}
       <Sidebar />
@@ -23,6 +25,7 @@ export default function MainLayout({ children }: { children: React.ReactNode }) 
 
       {/* Mobile Nav - Thanh điều hướng dưới cùng cho điện thoại */}
       <MobileNav />
-    </div>
+      </div>
+    </AuthModalProvider>
   );
 }
